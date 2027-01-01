@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Required iOS Info.plist keys for NEXUS NAME DROP PRO in Capacitor iOS builds:
+  Merge into ios/App/App/Info.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Used to scan NEXUS NameDrop QR codes for instant cross-platform contact sharing.</string>
+  <key>NFCReaderUsageDescription</key>
+  <string>Used to read NEXUS NameDrop pairing tokens over NFC on supported iPhones.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Used to discover nearby NEXUS NameDrop users on Apple Multipeer Connectivity.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_nexus-nd._tcp</string>
+  </array>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Used to discover nearby NEXUS devices for encrypted contact sharing.</string>
+</dict>
+</plist>

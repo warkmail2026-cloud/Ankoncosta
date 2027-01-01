@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.env
+.env.*
+!.env.example
+.ai-master-key
+.ai-runtime-configs.json
+*.log
+functions/node_modules
+functions/lib
+android
+ios
+tmp

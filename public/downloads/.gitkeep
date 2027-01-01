@@ -1,0 +1,2 @@
+# Place built signed release APK binaries here, e.g. chat-with-friend-latest.apk
+# Generated automatically by ./scripts/build-signed-apk.sh or CI workflow

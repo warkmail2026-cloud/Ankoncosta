@@ -1,0 +1,3153 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAccount() {
+      return isSignedIn();
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isPrimaryEmail() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == 'ankoncosta65@gmail.com';
+    }
+
+    function isViceSuperAdminActive() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admin_hierarchy_accounts/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admin_hierarchy_accounts/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/admin_hierarchy_accounts/$(request.auth.uid)).data.level == 'vice_super_admin';
+    }
+
+    function isAdminCore() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email != null &&
+         request.auth.token.email.lower() == 'ankoncosta65@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (exists(/databases/$(database)/documents/admin_hierarchy_accounts/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/admin_hierarchy_accounts/$(request.auth.uid)).data.active == true)
+      );
+    }
+
+    function isAdmin() {
+      return isAdminCore();
+    }
+
+    function isModerationBlocked() {
+      let modPath = /databases/$(database)/documents/user_moderation/$(request.auth.uid);
+      return exists(modPath) &&
+        get(modPath).data.get('status', 'Active') in ['Suspended', 'Banned'] &&
+        (get(modPath).data.get('status', 'Active') == 'Banned' ||
+         get(modPath).data.get('suspendedUntilMs', 0) == 0 ||
+         request.time.toMillis() < get(modPath).data.get('suspendedUntilMs', 0));
+    }
+
+    function isAiRestrictionBlocked() {
+      let restPath = /databases/$(database)/documents/AI_UserRestrictions/$(request.auth.uid);
+      return exists(restPath) &&
+        get(restPath).data.get('active', false) == true &&
+        (get(restPath).data.get('permanent', false) == true ||
+         request.time.toMillis() < get(restPath).data.get('restrictedUntilMs', 0));
+    }
+
+    function isNotSuspended() {
+      return isAdminCore() || (!isModerationBlocked() && !isAiRestrictionBlocked());
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLongId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 270 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isFriendshipMember(pairId) {
+      return request.auth.uid in get(/databases/$(database)/documents/friendships/$(pairId)).data.memberIds || isAdminCore();
+    }
+
+    function isValidVirtualPetState(data) {
+      return data.keys().hasAll([
+          'id', 'pairId', 'name', 'species', 'happiness', 'hunger',
+          'energy', 'xp', 'level', 'accessories', 'lastInteractionBy', 'lastInteractionAtMs'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'pairId', 'chatId', 'chatType', 'name', 'species',
+          'happiness', 'hunger', 'energy', 'xp', 'affectionXp', 'level',
+          'accessories', 'equippedAccessory', 'unlockedAccessories',
+          'caredCount', 'lastActionType', 'lastInteractionBy',
+          'lastInteractionAtMs', 'lastActionText', 'lastActionByName', 'updatedAtMs',
+          'evolutionStage', 'totalXpEarned', 'dailyXpDate', 'dailyXpEarned',
+          'lastXpAtMs', 'xpVersion'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.pairId is string && data.pairId.size() >= 1 && data.pairId.size() <= 160 &&
+        (!('chatId' in data) || (data.chatId is string && data.chatId.size() <= 160)) &&
+        (!('chatType' in data) || data.chatType in ['dm', 'group', 'self']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 32 &&
+        data.species in ['cat', 'puppy', 'bunny', 'fox', 'dragon', 'panda', 'penguin', 'tiger', 'lion', 'dinosaur', 'wolf', 'bear', 'unicorn', 'phoenix', 'griffin', 'celestial', 'starlight_kit'] &&
+        data.happiness is number && data.happiness >= 0 && data.happiness <= 100 &&
+        data.hunger is number && data.hunger >= 0 && data.hunger <= 100 &&
+        data.energy is number && data.energy >= 0 && data.energy <= 100 &&
+        data.xp is number && data.xp >= 0 && data.xp <= 10000000 &&
+        data.level is number && data.level >= 1 && data.level <= 1000 &&
+        data.accessories is list && data.accessories.size() <= 12 &&
+        (!('equippedAccessory' in data) || (data.equippedAccessory is string && data.equippedAccessory.size() <= 48)) &&
+        (!('caredCount' in data) || (data.caredCount is number && data.caredCount >= 0 && data.caredCount <= 10000000)) &&
+        (!('lastActionType' in data) || data.lastActionType in ['adopt', 'feed', 'play', 'nap', 'hug', 'accessory', 'rename', 'touch', 'mission', 'login', 'achievement', 'chat_message', 'admin']) &&
+        (!('evolutionStage' in data) || data.evolutionStage in ['baby', 'growing', 'advanced', 'teen', 'adult', 'legendary']) &&
+        (!('totalXpEarned' in data) || (data.totalXpEarned is number && data.totalXpEarned >= 0 && data.totalXpEarned <= 10000000)) &&
+        (!('dailyXpDate' in data) || (data.dailyXpDate is string && data.dailyXpDate.size() <= 16)) &&
+        (!('dailyXpEarned' in data) || (data.dailyXpEarned is number && data.dailyXpEarned >= 0 && data.dailyXpEarned <= 1000)) &&
+        (!('lastXpAtMs' in data) || (data.lastXpAtMs is number && data.lastXpAtMs >= 0)) &&
+        (!('xpVersion' in data) || (data.xpVersion is number && data.xpVersion >= 1 && data.xpVersion <= 100)) &&
+        data.lastInteractionBy is string && data.lastInteractionBy.size() <= 120 &&
+        data.lastInteractionAtMs is number;
+    }
+
+    function isSafePetXpCreate(data) {
+      return data.xp == 0 && data.level == 1;
+    }
+
+    function isSafePetXpUpdate(newData, oldData) {
+      return newData.xp == oldData.xp && newData.level == oldData.level;
+    }
+
+    // Core User & Identity Collections
+    match /users/{userId} {
+      allow get, list: if isSignedIn();
+      allow create: if isVerifiedAccount() && (
+        isAdminCore() ||
+        (isOwner(userId) && request.resource.data.get('verified', false) == false && request.resource.data.get('role', 'User') == 'User')
+      );
+      allow update: if isVerifiedAccount() && (
+        isAdminCore() ||
+        (isOwner(userId) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'verified', 'role', 'status', 'suspended', 'adminLevel', 'isPrimaryAdmin', 'permissions', 'quotaOverrides'
+          ]))
+      );
+      allow delete: if isAdmin();
+
+      match /private/{docId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+      match /nicknames/{targetUid} {
+        allow read, write: if isOwner(userId);
+      }
+      match /meta_ai_messages/{msgId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+      match /profile_visitors/{visitorUid} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create, update: if isSignedIn() && visitorUid == request.auth.uid && request.resource.data.visitorUid == request.auth.uid;
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+      match /{subcol}/{docId} {
+        allow read, write: if subcol in ['secret_diary', 'voice_diary', 'smart_match_items', 'namedrop_history'] && isOwner(userId);
+      }
+      match /mood_calendar/{dateKey} {
+        allow read: if isSignedIn() && (isOwner(userId) || resource.data.sharedWithFriends == true);
+        allow write: if isOwner(userId);
+      }
+      match /memory_albums/{albumId} {
+        allow read: if isSignedIn() && (isOwner(userId) || request.auth.uid in resource.data.sharedWithUids);
+        allow write: if isOwner(userId);
+      }
+      match /ai_jobs/{jobId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    match /user_moderation/{userId} {
+      allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // Consolidated simple admin/governance/config/badge/marketplace collections (exact equivalent rules)
+    match /{col}/{docId} {
+      allow read: if isSignedIn() && (
+        col in [
+          'app_config', 'unlimited_chat_config', 'announcements', 'custom_features',
+          'dynamic_ui_items', 'custom_pages', 'qr_codes', 'app_update_apps',
+          'app_update_releases', 'app_knowledge_base', 'experience_sounds',
+          'dynamic_games', 'custom_badges', 'user_badges', 'public_plan_badges',
+          'nexus_music_genres', 'marketplace_coupons', 'marketplace_campaigns',
+          'marketplace_public_identities',
+          'user_privacy_public', 'user_status', 'qr_token_states',
+          'expansion_avatars', 'user_achievements', 'user_points',
+          'nexus_music_activity',
+          'pet_race_rooms', 'pet_friendships', 'pet_gifts',
+          'pet_visit_logs', 'pet_fashion_entries',
+          'pet_minigame_scores', 'pet_mystery_history',
+          'system_security', 'AI_SystemConfig', 'pet_assets'
+        ] ||
+        (request.auth.uid == docId && col in [
+          'admin_visibility_users', 'user_chat_access', 'user_feature_overrides',
+          'user_subscriptions', 'AI_UserSafety', 'AI_UserRestrictions',
+          'AI_AccountSecurity', 'marketplace_roles',
+          'marketplace_buyers', 'marketplace_carts',
+          'user_settings', 'user_experience', 'nextgen_usage', 'ai_usage_quotas'
+        ]) ||
+        (isValidId(docId) && request.auth.uid == docId && col in [
+          'discover_user_prefs', 'user_music_prefs', 'user_story_prefs'
+        ]) ||
+        (isValidId(docId) && isAdminCore() && col == 'nexus_checkout_secrets') ||
+        (col in [
+          'marketplace_orders', 'marketplace_payments', 'marketplace_disputes',
+          'marketplace_invoices', 'marketplace_refunds',
+          'marketplace_shipments', 'marketplace_returns'
+        ] && resource.data.buyerUid == request.auth.uid) ||
+        (col in ['marketplace_shipments', 'marketplace_returns', 'marketplace_commission_records', 'marketplace_seller_withdrawals', 'marketplace_seller_penalties'] && resource.data.sellerOwnerUid == request.auth.uid) ||
+        (col in ['marketplace_shipments', 'marketplace_returns'] && resource.data.assignedPartnerUid == request.auth.uid) ||
+        (col == 'marketplace_sellers' && (resource.data.status == 'approved' || resource.data.ownerUid == request.auth.uid)) ||
+        (col == 'marketplace_reviews' && resource.data.status == 'published') ||
+        (col == 'marketplace_delivery_partners' && resource.data.uid == request.auth.uid) ||
+        (col == 'marketplace_seller_applications' && resource.data.applicantUid == request.auth.uid) ||
+        (col == 'AI_LinkScans' && resource.data.senderUid == request.auth.uid) ||
+        (col in ['AI_UserWarnings', 'AI_Appeals'] && resource.data.uid == request.auth.uid) ||
+        (col == 'AI_Reports' && resource.data.reporterUid == request.auth.uid) ||
+        (isAdminCore() && col in [
+          'admin_ai_configs', 'branding_history', 'AI_ServiceHealth',
+          'AI_UsageMetrics', 'security_policies', 'nexus_bank_audit_logs',
+          'marketplace_courier_configs', 'admin_activity_logs', 'AI_SecurityEvents',
+          'AI_ModerationLogs', 'AI_AdminActions', 'AI_ThreatIntelligence',
+          'AI_LinkScans', 'AI_UserWarnings', 'AI_Reports', 'AI_Appeals',
+          'marketplace_ledger', 'marketplace_audit_logs', 'marketplace_settlements',
+          'marketplace_commission_records', 'marketplace_seller_withdrawals',
+          'marketplace_orders', 'marketplace_payments', 'marketplace_disputes',
+          'marketplace_invoices', 'marketplace_refunds',
+          'marketplace_sellers', 'marketplace_reviews', 'marketplace_delivery_partners',
+          'marketplace_seller_applications', 'marketplace_shipments', 'marketplace_returns',
+          'marketplace_seller_penalties',
+          'admin_visibility_users', 'user_chat_access', 'user_feature_overrides',
+          'user_subscriptions', 'AI_UserSafety', 'AI_UserRestrictions',
+          'AI_AccountSecurity', 'marketplace_roles',
+          'marketplace_buyers', 'marketplace_carts',
+          'user_settings', 'user_experience', 'nextgen_usage', 'ai_usage_quotas',
+          'discover_user_prefs', 'user_music_prefs', 'user_story_prefs'
+        ])
+      );
+      allow get: if isSignedIn() && (
+        col in ['username_index', 'phone_index', 'admin_invites', 'admin_email_grants'] ||
+        (isValidId(docId) && col in [
+          'user_pet_overrides', 'pet_xp_profiles', 'admin_screen_time_overrides', 'admin_sleep_overrides'
+        ] && (request.auth.uid == docId || isAdminCore())) ||
+        (col in ['user_devices', 'call_logs', 'pending_message_sync', 'media_objects'] &&
+          (resource == null || resource.data.uid == request.auth.uid || isAdminCore())) ||
+        (col in ['blockedUsers', 'user_blocks'] &&
+          (resource == null || resource.data.blockerUid == request.auth.uid || resource.data.blockedUid == request.auth.uid || isAdminCore())) ||
+        (isValidLongId(docId) && col in [
+          'discover_post_likes', 'discover_post_saves', 'discover_post_views',
+          'discover_post_comment_likes', 'discover_video_likes', 'discover_video_saves',
+          'discover_video_views', 'discover_video_comment_likes'
+        ] && (resource == null || resource.data.uid == request.auth.uid || isAdminCore()))
+      );
+      allow list: if isSignedIn() && (
+        (col in ['user_devices', 'call_logs', 'pending_message_sync', 'media_objects'] &&
+          (resource.data.uid == request.auth.uid || isAdminCore())) ||
+        (col in ['blockedUsers', 'user_blocks'] &&
+          (resource.data.blockerUid == request.auth.uid || resource.data.blockedUid == request.auth.uid || isAdminCore())) ||
+        (col in [
+          'discover_post_likes', 'discover_post_saves', 'discover_post_views',
+          'discover_post_comment_likes', 'discover_video_likes', 'discover_video_saves',
+          'discover_video_views', 'discover_video_comment_likes'
+        ] && (resource.data.uid == request.auth.uid || isAdminCore())) ||
+        (isAdminCore() && col in [
+          'username_index', 'phone_index', 'admin_invites', 'admin_email_grants',
+          'user_pet_overrides', 'pet_xp_profiles', 'admin_screen_time_overrides', 'admin_sleep_overrides'
+        ])
+      );
+      allow create, update: if isSignedIn() && (
+        col in [
+          'pet_race_rooms', 'pet_friendships', 'pet_gifts',
+          'pet_visit_logs', 'pet_fashion_entries'
+        ] ||
+        (col in ['username_index', 'phone_index', 'user_devices', 'call_logs', 'pending_message_sync', 'media_objects'] &&
+          request.resource.data.uid == request.auth.uid) ||
+        (col in ['blockedUsers', 'user_blocks'] && request.resource.data.blockerUid == request.auth.uid) ||
+        (isPrimaryEmail() && col in ['system_security', 'AI_SystemConfig', 'admin_invites', 'admin_email_grants']) ||
+        (request.auth.uid == docId && col in [
+          'user_privacy_public', 'user_status', 'qr_token_states',
+          'expansion_avatars', 'user_achievements', 'user_points',
+          'nexus_music_activity',
+          'user_settings', 'user_experience', 'nextgen_usage', 'ai_usage_quotas'
+        ]) ||
+        (isValidId(docId) && request.auth.uid == docId && col in [
+          'discover_user_prefs', 'user_music_prefs', 'user_story_prefs'
+        ]) ||
+        (isValidId(docId) && isAdminCore() && col in [
+          'discover_user_prefs', 'user_music_prefs', 'user_story_prefs',
+          'user_pet_overrides', 'pet_xp_profiles', 'admin_screen_time_overrides', 'admin_sleep_overrides',
+          'pet_assets', 'nexus_checkout_secrets'
+        ]) ||
+        (isAdminCore() && col in [
+          'app_config', 'unlimited_chat_config', 'announcements', 'custom_features',
+          'dynamic_ui_items', 'custom_pages', 'qr_codes', 'app_update_apps',
+          'app_update_releases', 'app_knowledge_base', 'experience_sounds',
+          'dynamic_games', 'custom_badges', 'user_badges', 'public_plan_badges',
+          'nexus_music_genres', 'marketplace_coupons', 'marketplace_campaigns',
+          'marketplace_public_identities', 'marketplace_sellers',
+          'admin_ai_configs', 'branding_history', 'AI_ServiceHealth',
+          'AI_UsageMetrics', 'security_policies', 'nexus_bank_audit_logs',
+          'marketplace_courier_configs', 'AI_ThreatIntelligence', 'AI_LinkScans', 'AI_UserWarnings',
+          'admin_visibility_users', 'user_chat_access', 'user_feature_overrides',
+          'user_subscriptions', 'AI_UserSafety', 'AI_UserRestrictions',
+          'AI_AccountSecurity', 'marketplace_roles',
+          'user_privacy_public', 'user_status', 'qr_token_states',
+          'expansion_avatars', 'user_achievements', 'user_points',
+          'nexus_music_activity',
+          'user_settings', 'user_experience', 'nextgen_usage', 'ai_usage_quotas',
+          'pet_minigame_scores', 'pet_mystery_history'
+        ])
+      );
+      allow create: if isSignedIn() && (
+        (col in ['pet_minigame_scores', 'pet_mystery_history', 'AI_Appeals'] && request.resource.data.uid == request.auth.uid) ||
+        (col == 'AI_Reports' && request.resource.data.reporterUid == request.auth.uid) ||
+        (isAdminCore() && col in ['admin_activity_logs', 'AI_SecurityEvents', 'AI_ModerationLogs', 'AI_AdminActions']) ||
+        (isValidLongId(docId) && col in [
+          'discover_post_likes', 'discover_post_saves', 'discover_post_views',
+          'discover_post_comment_likes', 'discover_video_likes', 'discover_video_saves',
+          'discover_video_views', 'discover_video_comment_likes'
+        ] && request.resource.data.uid == request.auth.uid)
+      );
+      allow update: if isAdminCore() && col in ['AI_Reports', 'AI_Appeals'];
+      allow delete: if isSignedIn() && (
+        (col in ['username_index', 'phone_index', 'user_devices', 'call_logs', 'pending_message_sync', 'media_objects'] &&
+          (resource.data.uid == request.auth.uid || isAdminCore())) ||
+        (col in ['blockedUsers', 'user_blocks'] &&
+          (resource.data.blockerUid == request.auth.uid || isAdminCore())) ||
+        (isPrimaryEmail() && col in ['system_security', 'AI_SystemConfig', 'admin_invites', 'admin_email_grants']) ||
+        (request.auth.uid == docId && col in [
+          'user_privacy_public', 'user_status', 'qr_token_states',
+          'expansion_avatars', 'user_achievements', 'user_points',
+          'nexus_music_activity',
+          'user_settings', 'user_experience', 'nextgen_usage', 'ai_usage_quotas'
+        ]) ||
+        (isValidId(docId) && request.auth.uid == docId && col in [
+          'discover_user_prefs', 'user_music_prefs', 'user_story_prefs'
+        ]) ||
+        (isValidId(docId) && isAdminCore() && col in [
+          'discover_user_prefs', 'user_music_prefs', 'user_story_prefs',
+          'user_pet_overrides', 'pet_xp_profiles', 'admin_screen_time_overrides', 'admin_sleep_overrides',
+          'pet_assets', 'nexus_checkout_secrets'
+        ]) ||
+        (isAdminCore() && col in [
+          'app_config', 'unlimited_chat_config', 'announcements', 'custom_features',
+          'dynamic_ui_items', 'custom_pages', 'qr_codes', 'app_update_apps',
+          'app_update_releases', 'app_knowledge_base', 'experience_sounds',
+          'dynamic_games', 'custom_badges', 'user_badges', 'public_plan_badges',
+          'nexus_music_genres', 'marketplace_coupons', 'marketplace_campaigns',
+          'marketplace_public_identities', 'marketplace_sellers',
+          'admin_ai_configs', 'branding_history', 'AI_ServiceHealth',
+          'AI_UsageMetrics', 'security_policies', 'nexus_bank_audit_logs',
+          'marketplace_courier_configs', 'AI_ThreatIntelligence',
+          'AI_LinkScans', 'AI_UserWarnings', 'AI_Reports', 'AI_Appeals',
+          'admin_visibility_users', 'user_chat_access', 'user_feature_overrides',
+          'user_subscriptions', 'AI_UserSafety', 'AI_UserRestrictions',
+          'AI_AccountSecurity', 'marketplace_roles',
+          'pet_race_rooms', 'pet_friendships', 'pet_gifts',
+          'pet_visit_logs', 'pet_fashion_entries',
+          'user_privacy_public', 'user_status', 'qr_token_states',
+          'expansion_avatars', 'user_achievements', 'user_points',
+          'nexus_music_activity',
+          'user_settings', 'user_experience', 'nextgen_usage', 'ai_usage_quotas',
+          'pet_minigame_scores', 'pet_mystery_history',
+          'discover_post_views', 'discover_video_views'
+        ]) ||
+        (isValidLongId(docId) && col in [
+          'discover_post_likes', 'discover_post_saves', 'discover_post_comment_likes',
+          'discover_video_likes', 'discover_video_saves', 'discover_video_comment_likes'
+        ] && (resource.data.uid == request.auth.uid || isAdminCore()))
+      );
+    }
+
+    // Admin & Governance Collections
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isPrimaryEmail() ||
+        (isViceSuperAdminActive() &&
+          request.resource.data.get('hierarchyLevel', 'admin') == 'admin' &&
+          request.resource.data.get('email', '').lower() != 'ankoncosta65@gmail.com');
+      allow delete: if isPrimaryEmail() ||
+        (isViceSuperAdminActive() &&
+          resource.data.get('hierarchyLevel', 'admin') == 'admin' &&
+          resource.data.get('email', '').lower() != 'ankoncosta65@gmail.com');
+    }
+
+    match /admin_login_attempts/{attemptId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn() && (request.resource.data.uid == '' || request.resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    match /user_notifications/{notifId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        resource.data.get('targetMode', '') == 'all' ||
+        request.auth.uid in resource.data.get('targetUids', []) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.get('targetMode', '') == 'all' ||
+        request.auth.uid in resource.data.get('targetUids', []) ||
+        isAdmin()
+      );
+      allow write: if isAdmin();
+    }
+
+    match /user_notification_reads/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    match /user_feedback/{feedbackId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /feature_usage_daily/{dateKey} {
+      allow read: if isAdmin();
+      allow create, update: if isSignedIn() && request.resource.data.dateKey == dateKey;
+      allow delete: if isAdmin();
+    }
+
+    // Contacts, Chats, Groups, Communities & Safety
+    match /contacts/{userId}/{document=**} {
+      allow read, write: if isSignedIn() && isOwner(userId);
+    }
+
+    match /userChats/{userId}/{document=**} {
+      allow read, write: if isSignedIn() && isOwner(userId);
+    }
+
+    match /presence/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(userId) || isAdmin();
+    }
+
+    match /typing/{chatId} {
+      allow get: if isSignedIn() && (resource == null || request.auth.uid in resource.data.participantIds || isAdminCore());
+      allow list: if isAdminCore();
+      allow create, update: if isSignedIn() && request.auth.uid in request.resource.data.participantIds;
+      allow delete: if isAdminCore();
+    }
+
+    match /messageStatus/{statusId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || request.auth.uid in resource.data.participantIds || isAdminCore());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || request.auth.uid in resource.data.participantIds || isAdminCore());
+      allow create, update: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow delete: if isAdminCore();
+    }
+
+    match /scheduled_messages/{msgId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || isAdminCore());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminCore());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminCore());
+    }
+
+    match /user_push_tokens/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+      match /devices/{deviceId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        resource == null || resource.data.reporterUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.reporterUid == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(reportId) &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.status == 'Pending' &&
+        request.resource.data.reason is string &&
+        request.resource.data.reason.size() >= 3 &&
+        request.resource.data.reason.size() <= 500;
+      allow update, delete: if isAdmin();
+    }
+
+    match /user_update_receipts/{docId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || isAdminCore());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminCore());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
+      allow delete: if isAdminCore();
+    }
+
+    match /tiktok_videos/{docId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'shares', 'views', 'comments', 'updatedAt']));
+    }
+
+    match /chats/{chatId} {
+      allow read: if isSignedIn() && (
+        resource == null || request.auth.uid in resource.data.participantIds || isAdmin()
+      );
+      allow create: if isVerifiedAccount() && (
+        request.auth.uid in request.resource.data.participantIds || isAdmin()
+      );
+      allow update: if isVerifiedAccount() && (
+        request.auth.uid in resource.data.participantIds || isAdmin()
+      );
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && (
+          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds || isAdmin()
+        );
+        allow create: if isSignedIn() && isNotSuspended() && (
+          (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds &&
+           (request.resource.data.get('senderId', '') == request.auth.uid || request.resource.data.get('uid', '') == request.auth.uid)) ||
+          isAdmin()
+        );
+        allow update: if isSignedIn() && (
+          (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds && (
+            resource.data.get('senderId', '') == request.auth.uid ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'reactions', 'reactionMap', 'status', 'deliveredTo', 'readBy', 'deletedFor', 'starredBy', 'pollData', 'eventData', 'updatedAt', 'delivered', 'read'
+            ])
+          )) ||
+          isAdmin()
+        );
+        allow delete: if isSignedIn() && (
+          resource.data.get('senderId', '') == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds ||
+          isAdmin()
+        );
+      }
+
+      match /ai_replies/{replyId} {
+        allow read, create, update: if isSignedIn() && (
+          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds || isAdmin()
+        );
+        allow delete: if isAdmin();
+      }
+
+      match /pet/{petDocId} {
+        allow get: if isSignedIn() && isValidId(petDocId) && (
+          (exists(/databases/$(database)/documents/chats/$(chatId)) &&
+            request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds) ||
+          (resource == null && !exists(/databases/$(database)/documents/chats/$(chatId))) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds || isAdmin()
+        );
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(petDocId) &&
+          isValidVirtualPetState(request.resource.data) && (
+          isAdmin() || (
+            isSafePetXpCreate(request.resource.data) &&
+            request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+          )
+        );
+        allow update: if isSignedIn() && isNotSuspended() && isValidId(petDocId) &&
+          isValidVirtualPetState(request.resource.data) && (
+          isAdmin() || (
+            isSafePetXpUpdate(request.resource.data, resource.data) &&
+            request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+          )
+        );
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /groupChats/{groupId} {
+      allow read: if isSignedIn() && (
+        resource == null || request.auth.uid in resource.data.memberIds || isAdmin()
+      );
+      allow create: if isVerifiedAccount() && (
+        request.auth.uid in request.resource.data.memberIds || isAdmin()
+      );
+      allow update: if isVerifiedAccount() && (
+        request.auth.uid in resource.data.memberIds || isAdmin()
+      );
+      allow delete: if isAdmin();
+
+      match /groupMessages/{messageId} {
+        allow read: if isSignedIn() && (
+          request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds || isAdmin()
+        );
+        allow create: if isSignedIn() && isNotSuspended() && (
+          (request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds &&
+           (request.resource.data.get('senderId', '') == request.auth.uid || request.resource.data.get('uid', '') == request.auth.uid)) ||
+          isAdmin()
+        );
+        allow update: if isSignedIn() && (
+          (request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds && (
+            resource.data.get('senderId', '') == request.auth.uid ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'reactions', 'reactionMap', 'status', 'deliveredTo', 'readBy', 'deletedFor', 'starredBy', 'pollData', 'eventData', 'updatedAt', 'delivered', 'read'
+            ])
+          )) ||
+          isAdmin()
+        );
+        allow delete: if isSignedIn() && (
+          resource.data.get('senderId', '') == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds ||
+          isAdmin()
+        );
+      }
+
+      match /pet/{petDocId} {
+        allow get: if isSignedIn() && isValidId(petDocId) && (
+          request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds || isAdmin()
+        );
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(petDocId) &&
+          isValidVirtualPetState(request.resource.data) && (
+          isAdmin() || (
+            isSafePetXpCreate(request.resource.data) &&
+            request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds
+          )
+        );
+        allow update: if isSignedIn() && isNotSuspended() && isValidId(petDocId) &&
+          isValidVirtualPetState(request.resource.data) && (
+          isAdmin() || (
+            isSafePetXpUpdate(request.resource.data, resource.data) &&
+            request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds
+          )
+        );
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /communities/{communityId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isSignedIn() && (
+        resource.data.createdBy == request.auth.uid ||
+        request.auth.uid in resource.data.get('adminIds', []) ||
+        isAdmin() ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'memberCount', 'updatedAt']) && resource.data.get('suspended', false) == false)
+      );
+      allow delete: if isSignedIn() && (resource.data.createdBy == request.auth.uid || isAdmin());
+    }
+
+    // NEXUS DISCOVER & REELS COLLECTIONS
+    match /discover_profiles/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isVerifiedAccount() && isValidId(userId) && (
+        isAdminCore() ||
+        (isOwner(userId) && request.resource.data.get('verified', false) == false && request.resource.data.get('suspended', false) == false)
+      );
+      allow update: if isVerifiedAccount() && isValidId(userId) && (
+        isAdminCore() ||
+        (isOwner(userId) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['verified', 'suspended']) ||
+           (request.resource.data.get('verified', false) == resource.data.get('verified', false) &&
+            request.resource.data.get('suspended', false) == resource.data.get('suspended', false)))) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followersCount', 'followingCount', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /discover_follows/{followId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidLongId(followId) &&
+        request.resource.data.followerUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidLongId(followId) && (
+        resource.data.followerUid == request.auth.uid ||
+        resource.data.targetUid == request.auth.uid ||
+        isAdminCore()
+      );
+      allow delete: if isSignedIn() && isValidLongId(followId) && (
+        resource.data.followerUid == request.auth.uid ||
+        resource.data.targetUid == request.auth.uid ||
+        isAdminCore()
+      );
+    }
+
+    match /discover_posts/{postId} {
+      allow read: if isSignedIn();
+      allow create: if isVerifiedAccount() && isNotSuspended() && isValidId(postId) &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.caption is string &&
+        request.resource.data.caption.size() <= 2000;
+      allow update: if isVerifiedAccount() && isNotSuspended() && isValidId(postId) && (
+        resource.data.authorUid == request.auth.uid ||
+        isAdminCore() ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'likesCount', 'commentsCount', 'sharesCount', 'repostsCount',
+            'savesCount', 'viewsCount', 'trendingScore', 'updatedAt'
+          ]) &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.status == resource.data.status &&
+          request.resource.data.caption == resource.data.caption
+        )
+      );
+      allow delete: if isVerifiedAccount() && isValidId(postId) && (
+        resource.data.authorUid == request.auth.uid || isAdminCore()
+      );
+
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(commentId) &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.text is string &&
+          request.resource.data.text.size() >= 1 &&
+          request.resource.data.text.size() <= 600 &&
+          get(/databases/$(database)/documents/discover_posts/$(postId)).data.get('commentsDisabled', false) == false;
+        allow update: if isSignedIn() && isValidId(commentId) && (
+          isAdminCore() ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount']) ||
+          (
+            resource.data.authorUid == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAtMs']) &&
+            request.resource.data.text is string &&
+            request.resource.data.text.size() >= 1 &&
+            request.resource.data.text.size() <= 600
+          )
+        );
+        allow delete: if isSignedIn() && isValidId(commentId) && (
+          resource.data.authorUid == request.auth.uid ||
+          get(/databases/$(database)/documents/discover_posts/$(postId)).data.authorUid == request.auth.uid ||
+          isAdminCore()
+        );
+      }
+    }
+
+    match /discover_videos/{videoId} {
+      allow read: if isSignedIn();
+      allow create: if isVerifiedAccount() && isNotSuspended() && isValidId(videoId) &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.caption is string &&
+        request.resource.data.caption.size() <= 1500;
+      allow update: if isVerifiedAccount() && isNotSuspended() && isValidId(videoId) && (
+        resource.data.authorUid == request.auth.uid ||
+        isAdminCore() ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewsCount', 'likesCount', 'commentsCount', 'sharesCount', 'savesCount', 'updatedAt'
+          ]) &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.status == resource.data.status &&
+          request.resource.data.caption == resource.data.caption
+        )
+      );
+      allow delete: if isVerifiedAccount() && isValidId(videoId) && (
+        resource.data.authorUid == request.auth.uid || isAdminCore()
+      );
+
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(commentId) &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.text is string &&
+          request.resource.data.text.size() >= 1 &&
+          request.resource.data.text.size() <= 500 &&
+          get(/databases/$(database)/documents/discover_videos/$(videoId)).data.get('commentsDisabled', false) == false;
+        allow update: if isSignedIn() && isValidId(commentId) && (
+          isAdminCore() ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount']) ||
+          (
+            resource.data.authorUid == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAtMs']) &&
+            request.resource.data.text is string &&
+            request.resource.data.text.size() >= 1 &&
+            request.resource.data.text.size() <= 500
+          )
+        );
+        allow delete: if isSignedIn() && isValidId(commentId) && (
+          resource.data.authorUid == request.auth.uid ||
+          get(/databases/$(database)/documents/discover_videos/$(videoId)).data.authorUid == request.auth.uid ||
+          isAdminCore()
+        );
+      }
+    }
+
+    match /discover_notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        resource == null ||
+        resource.data.recipientUid == request.auth.uid ||
+        resource.data.actorUid == request.auth.uid ||
+        isAdminCore()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientUid == request.auth.uid || isAdminCore()
+      );
+      allow create: if isSignedIn() && isValidId(notifId) &&
+        request.resource.data.actorUid == request.auth.uid &&
+        request.resource.data.recipientUid is string &&
+        request.resource.data.recipientUid.size() >= 1 &&
+        request.resource.data.recipientUid.size() <= 128;
+      allow update: if isSignedIn() && isValidId(notifId) && (
+        (resource.data.recipientUid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])) ||
+        isAdminCore()
+      );
+      allow delete: if isSignedIn() && isValidId(notifId) && (
+        resource.data.recipientUid == request.auth.uid || isAdminCore()
+      );
+    }
+
+    match /profile_reposts/{repostId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidLongId(repostId) && request.resource.data.uid == request.auth.uid;
+      allow delete: if isSignedIn() && isValidLongId(repostId) && (resource.data.uid == request.auth.uid || isAdminCore());
+    }
+
+    // Stories & Highlights
+    match /stories/{storyId} {
+      allow read: if isSignedIn();
+      allow create: if isVerifiedAccount() && isNotSuspended() && request.resource.data.uid == request.auth.uid;
+      allow update: if isVerifiedAccount() && (
+        resource.data.uid == request.auth.uid ||
+        isAdminCore() ||
+        (isSignedIn() && request.resource.data.uid == resource.data.uid &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewsCount', 'reactions', 'updatedAt']))
+      );
+      allow delete: if isVerifiedAccount() && (
+        resource.data.uid == request.auth.uid || isAdminCore()
+      );
+
+      match /views/{viewerUid} {
+        allow read: if isSignedIn() && (
+          get(/databases/$(database)/documents/stories/$(storyId)).data.uid == request.auth.uid ||
+          viewerUid == request.auth.uid ||
+          isAdminCore()
+        );
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/stories/$(storyId)).data.uid == request.auth.uid ||
+          isAdminCore()
+        );
+        allow create, update: if isSignedIn() &&
+          viewerUid == request.auth.uid &&
+          request.resource.data.viewerUid == request.auth.uid;
+        allow delete: if isSignedIn() && (
+          viewerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/stories/$(storyId)).data.uid == request.auth.uid ||
+          isAdminCore()
+        );
+      }
+    }
+
+    match /profile_highlights/{highlightId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isVerifiedAccount() && (
+        resource == null || resource.data.uid == request.auth.uid || isAdminCore()
+      );
+    }
+
+    // AI Support, Free Chat, Experience Center, Badges, Security & Subscriptions
+
+    match /support_conversations/{userId} {
+      allow read: if isSignedIn() && (isOwner(userId) || isAdmin());
+      allow create, update: if isSignedIn() && (isOwner(userId) || isAdmin());
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read, create, update: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /support_requests/{requestId} {
+      allow get, list: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(ticketId)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.subject is string && request.resource.data.subject.size() <= 160
+        && request.resource.data.description is string && request.resource.data.description.size() <= 3200
+        && request.resource.data.status == 'open';
+      allow update: if isSignedIn() && isValidId(ticketId) && (
+        isAdmin() || (
+          resource.data.uid == request.auth.uid
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'lastReplyText', 'lastReplyRole', 'status', 'rating', 'ratingComment', 'updatedAtMs'
+          ])
+          && (!('rating' in request.resource.data) || (request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5))
+        )
+      );
+      allow delete: if isAdmin();
+
+      match /replies/{replyId} {
+        allow get, list: if isSignedIn() && (
+          get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.uid == request.auth.uid || isAdmin()
+        );
+        allow create: if isSignedIn() && isValidId(replyId)
+          && request.resource.data.text is string && request.resource.data.text.size() <= 2600
+          && (
+            (isAdmin() && request.resource.data.senderRole == 'admin') ||
+            (
+              get(/databases/$(database)/documents/support_tickets/$(ticketId)).data.uid == request.auth.uid
+              && request.resource.data.senderRole == 'user'
+              && request.resource.data.senderUid == request.auth.uid
+            )
+          );
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    match /support_faqs/{faqId} {
+      allow get: if isValidId(faqId) && (resource == null || resource.data.published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /free_chat_threads/{threadId} {
+      allow read: if isSignedIn() && (resource == null || request.auth.uid in resource.data.participantIds || isAdmin());
+      allow create, update: if isSignedIn() && (resource == null || request.auth.uid in resource.data.participantIds || isAdmin());
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read, create, update: if isSignedIn() && (
+          request.auth.uid in get(/databases/$(database)/documents/free_chat_threads/$(threadId)).data.participantIds || isAdmin()
+        );
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /memory_map_pins/{pinId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || request.auth.uid in resource.data.sharedWithUids || resource.data.visibility == 'public' || isAdminCore());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || request.auth.uid in resource.data.sharedWithUids || resource.data.visibility == 'public' || isAdminCore());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminCore());
+    }
+
+    match /memory_frames/{frameId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || request.auth.uid in resource.data.sharedWithUids || resource.data.isPublic == true || isAdminCore());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || request.auth.uid in resource.data.sharedWithUids || resource.data.isPublic == true || isAdminCore());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminCore());
+    }
+
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() && (resource == null || request.auth.uid in resource.data.memberIds || isAdminCore());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isAdminCore());
+      allow create: if isSignedIn() && request.auth.uid in request.resource.data.memberIds;
+      allow update: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+      allow delete: if isAdminCore();
+
+      match /pet/{petDocId} {
+        allow get: if isSignedIn() && isValidId(petDocId) && (
+          (exists(/databases/$(database)/documents/friendships/$(pairId)) && isFriendshipMember(pairId)) ||
+          (resource == null && !exists(/databases/$(database)/documents/friendships/$(pairId)) && request.auth.uid in pairId.split('_'))
+        );
+        allow list: if isSignedIn() && isFriendshipMember(pairId);
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(petDocId) &&
+          isValidVirtualPetState(request.resource.data) && isFriendshipMember(pairId) && (
+          isAdminCore() || isSafePetXpCreate(request.resource.data)
+        );
+        allow update: if isSignedIn() && isNotSuspended() && isValidId(petDocId) &&
+          isValidVirtualPetState(request.resource.data) && isFriendshipMember(pairId) && (
+          isAdminCore() || isSafePetXpUpdate(request.resource.data, resource.data)
+        );
+        allow delete: if isAdminCore();
+      }
+
+      match /{subcollection}/{docId} {
+        allow read, write: if isSignedIn() && isFriendshipMember(pairId);
+      }
+    }
+
+    match /mini_game_sessions/{sessionId} {
+      allow get: if isSignedIn() && (resource == null || request.auth.uid in resource.data.playerIds || resource.data.creatorUid == request.auth.uid || isAdminCore());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.playerIds || resource.data.creatorUid == request.auth.uid || isAdminCore());
+      allow create: if isSignedIn() && request.auth.uid in request.resource.data.playerIds;
+      allow update: if isSignedIn() && (request.auth.uid in resource.data.playerIds || isAdminCore());
+      allow delete: if isSignedIn() && (resource.data.creatorUid == request.auth.uid || isAdminCore());
+    }
+
+    match /user_stickers/{stickerId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    match /profile_kudos/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.resource.data.uid == userId;
+      allow delete: if isOwner(userId) || isAdminCore();
+    }
+
+    match /user_passkeys/{passkeyId} {
+      allow get: if isSignedIn() && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn() &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.keys().hasAll(['id', 'uid', 'credentialIdB64', 'publicKeyB64']) &&
+        !('privateKey' in request.resource.data) &&
+        !('privateKeyB64' in request.resource.data);
+      allow update: if isSignedIn() &&
+        resource.data.uid == request.auth.uid &&
+        request.resource.data.uid == request.auth.uid &&
+        !('privateKey' in request.resource.data) &&
+        !('privateKeyB64' in request.resource.data);
+      allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    match /user_security/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create, update: if isOwner(userId) && (
+        !('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid
+      );
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /security_sessions/{sessionId} {
+      allow get: if isSignedIn() && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn() &&
+        resource.data.uid == request.auth.uid &&
+        request.resource.data.uid == request.auth.uid;
+      allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    match /security_events/{eventId} {
+      allow get: if isSignedIn() && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /security_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isPrimaryEmail() || isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /ai_permission_requests/{reqId} {
+      allow read: if isAdmin();
+      allow write: if isPrimaryEmail();
+    }
+
+    match /manual_payment_requests/{requestId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid && request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    match /payment_tx_index/{txKey} {
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /payment_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isSignedIn() && (request.resource.data.actorUid == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+
+    match /free_chat_usage/{userId} {
+      allow get: if isSignedIn() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // ESPORTS TOURNAMENT SYSTEM & DISCORD-INSPIRED GAMING COMMUNITY
+    // =========================================================================
+
+    function isValidEsportsTournament(data) {
+      return data.keys().hasAll(['id', 'title', 'gameId', 'status', 'createdByUid', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 80
+        && data.status in ['draft', 'published', 'open', 'registration_closed', 'live', 'paused', 'completed', 'cancelled']
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 5000))
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65536))
+        && (!('prizeLabel' in data) || (data.prizeLabel is string && data.prizeLabel.size() <= 160))
+        && (!('mode' in data) || data.mode in ['solo', 'duo', 'trio', 'squad'])
+        && (!('rewardType' in data) || data.rewardType in ['xp', 'money', 'both'])
+        && (!('moneyPrizeAmount' in data) || (data.moneyPrizeAmount is number && data.moneyPrizeAmount >= 0))
+        && (!('moneyCurrency' in data) || (data.moneyCurrency is string && data.moneyCurrency.size() <= 12))
+        && (!('isOfficialAdmin' in data) || data.isOfficialAdmin is bool)
+        && (!('tournamentChatEnabled' in data) || data.tournamentChatEnabled is bool);
+    }
+
+    function isValidTournamentReward(data) {
+      return data.keys().hasAll(['payoutId', 'tournamentId', 'recipientUid', 'pointsAwarded', 'status', 'issuedAtMs'])
+        && data.payoutId is string && data.payoutId.size() >= 1 && data.payoutId.size() <= 128
+        && data.tournamentId is string && data.tournamentId.size() >= 1 && data.tournamentId.size() <= 128
+        && data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128
+        && data.pointsAwarded is number && data.pointsAwarded >= 0 && data.pointsAwarded <= 1000000
+        && data.status in ['pending', 'credited', 'issued_manual']
+        && data.issuedAtMs is number && data.issuedAtMs > 0;
+    }
+
+    function isValidGamingProfile(data) {
+      return data.keys().hasAll(['uid', 'gamingUsername', 'displayName', 'xp', 'createdAtMs', 'updatedAtMs'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.gamingUsername is string && data.gamingUsername.size() >= 2 && data.gamingUsername.size() <= 40
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.xp is number && data.xp >= 0
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtMs is number && data.updatedAtMs > 0
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 400))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 65536))
+        && (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 65536))
+        && (!('favoriteGames' in data) || (data.favoriteGames is list && data.favoriteGames.size() <= 15));
+    }
+
+    function isValidGamingFollow(data) {
+      return data.keys().hasAll(['id', 'followerUid', 'targetUid', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.followerUid is string && data.followerUid == request.auth.uid
+        && data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128
+        && data.targetUid != request.auth.uid
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidGamingFriendship(data) {
+      return data.keys().hasAll(['id', 'requesterUid', 'recipientUid', 'memberUids', 'status', 'createdAtMs', 'updatedAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
+        && data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128
+        && data.memberUids is list && data.memberUids.size() == 2 && data.memberUids[0] is string && data.memberUids[1] is string
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGamingTeam(data) {
+      return data.keys().hasAll(['id', 'name', 'tag', 'leaderUid', 'memberCount', 'createdAtMs', 'updatedAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.tag is string && data.tag.size() >= 2 && data.tag.size() <= 8
+        && data.leaderUid is string && data.leaderUid.size() >= 1 && data.leaderUid.size() <= 128
+        && data.memberCount is number && data.memberCount >= 1 && data.memberCount <= 100
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 65536))
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65536))
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGamingTeamMember(data, teamId) {
+      return data.keys().hasAll(['uid', 'teamId', 'role', 'status', 'joinedAtMs'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.teamId == teamId
+        && data.role in ['leader', 'moderator', 'member']
+        && data.status in ['active', 'invited']
+        && (!('username' in data) || (data.username is string && data.username.size() <= 60))
+        && data.joinedAtMs is number && data.joinedAtMs > 0;
+    }
+
+    function isValidGamingCommunity(data) {
+      return data.keys().hasAll(['id', 'name', 'privacy', 'ownerUid', 'memberCount', 'createdAtMs', 'updatedAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.privacy in ['public', 'private', 'invite_only']
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.memberCount is number && data.memberCount >= 0 && data.memberCount <= 100000
+        && (!('description' in data) || (data.description is string && data.description.size() <= 800))
+        && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 24))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 65536))
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65536))
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGamingCommunityMember(data, communityId) {
+      return data.keys().hasAll(['uid', 'communityId', 'role', 'status', 'joinedAtMs'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.communityId == communityId
+        && data.role in ['owner', 'admin', 'moderator', 'member']
+        && data.status in ['active', 'pending', 'muted', 'banned']
+        && (!('username' in data) || (data.username is string && data.username.size() <= 60))
+        && data.joinedAtMs is number && data.joinedAtMs > 0;
+    }
+
+    function isValidGamingServer(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'isPublic', 'memberCount', 'createdAtMs', 'updatedAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.isPublic is bool
+        && data.memberCount is number && data.memberCount >= 0 && data.memberCount <= 100000
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 24))
+        && (!('iconUrl' in data) || (data.iconUrl is string && data.iconUrl.size() <= 65536))
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 65536))
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGamingServerMember(data, serverId) {
+      return data.keys().hasAll(['uid', 'serverId', 'role', 'status', 'joinedAtMs'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.serverId == serverId
+        && data.role in ['owner', 'admin', 'moderator', 'member']
+        && data.status in ['active', 'muted', 'banned']
+        && (!('username' in data) || (data.username is string && data.username.size() <= 60))
+        && data.joinedAtMs is number && data.joinedAtMs > 0;
+    }
+
+    function isValidGamingServerChannel(data, serverId) {
+      return data.keys().hasAll(['id', 'serverId', 'name', 'type', 'category', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.serverId == serverId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.type in ['text', 'announcement', 'voice']
+        && data.category in ['general', 'team', 'tournament', 'announcements', 'voice']
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 240))
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidGamingChannelMessage(data, serverId, channelId) {
+      return data.keys().hasAll(['id', 'serverId', 'channelId', 'senderUid', 'text', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.serverId == serverId
+        && data.channelId == channelId
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.text is string && data.text.size() <= 4000
+        && (!('attachmentUrl' in data) || (data.attachmentUrl is string && data.attachmentUrl.size() <= 2000))
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidGamingPost(data) {
+      return data.keys().hasAll(['id', 'authorUid', 'postType', 'content', 'likesCount', 'commentsCount', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.postType in ['update', 'achievement', 'tournament_result', 'recruitment']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 3000
+        && data.likesCount is number && data.likesCount >= 0
+        && data.commentsCount is number && data.commentsCount >= 0
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 65536))
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidGamingComment(data, postId) {
+      return data.keys().hasAll(['id', 'postId', 'authorUid', 'content', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.postId == postId
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1500
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidGamingReport(data) {
+      return data.keys().hasAll(['id', 'targetType', 'targetId', 'reason', 'reportedByUid', 'status', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.targetType in ['post', 'comment', 'message', 'community', 'team', 'server', 'user']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 300
+        && data.reportedByUid is string && data.reportedByUid.size() >= 1 && data.reportedByUid.size() <= 128
+        && data.status in ['open', 'reviewed', 'resolved', 'dismissed']
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidGamingNotification(data) {
+      return data.keys().hasAll(['id', 'recipientUid', 'type', 'title', 'read', 'createdAtMs'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.read is bool
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidGamingBlockMute(data) {
+      return data.keys().hasAll(['uid', 'blockedUids', 'mutedUids', 'updatedAtMs'])
+        && data.uid is string && data.uid == request.auth.uid
+        && data.blockedUids is list && data.blockedUids.size() <= 500
+        && data.mutedUids is list && data.mutedUids.size() <= 500
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGameInvite(data) {
+      return data.keys().hasAll(['inviteId', 'roomId', 'roomCode', 'gameId', 'gameName', 'fromUid', 'fromName', 'toUid', 'status', 'createdAtMs'])
+        && isValidId(data.inviteId)
+        && isValidId(data.roomId)
+        && data.roomCode is string && data.roomCode.size() >= 1 && data.roomCode.size() <= 24
+        && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 128
+        && data.gameName is string && data.gameName.size() >= 1 && data.gameName.size() <= 120
+        && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80
+        && (!('fromAvatar' in data) || (data.fromAvatar is string && data.fromAvatar.size() <= 65536))
+        && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
+        && (!('toName' in data) || (data.toName is string && data.toName.size() <= 80))
+        && data.status in ['pending', 'accepted', 'declined', 'expired', 'cancelled']
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && (!('respondedAtMs' in data) || (data.respondedAtMs is number && data.respondedAtMs >= 0))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs > 0));
+    }
+
+    function isValidGameRoom(data) {
+      return data.keys().hasAll(['roomId', 'code', 'gameId', 'hostUid', 'participantUids', 'players', 'status', 'difficulty', 'createdAtMs', 'updatedAtMs'])
+        && isValidId(data.roomId)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 24
+        && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 128
+        && data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 2
+        && data.participantUids[0] is string
+        && data.players is map
+        && data.status in ['waiting', 'active', 'finished']
+        && data.difficulty in ['easy', 'medium', 'hard']
+        && (!('turnUid' in data) || (data.turnUid is string && data.turnUid.size() <= 128))
+        && (!('winnerUid' in data) || (data.winnerUid is string && data.winnerUid.size() <= 128))
+        && (!('forfeitByUid' in data) || (data.forfeitByUid is string && data.forfeitByUid.size() <= 128))
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGameUserStats(data) {
+      return data.keys().hasAll(['uid', 'name', 'totalPlayed', 'wins', 'losses', 'draws', 'points', 'currentStreak', 'bestStreak', 'updatedAtMs'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 65536))
+        && data.totalPlayed is number && data.totalPlayed >= 0 && data.totalPlayed <= 1000000
+        && data.wins is number && data.wins >= 0 && data.wins <= 1000000
+        && data.losses is number && data.losses >= 0 && data.losses <= 1000000
+        && data.draws is number && data.draws >= 0 && data.draws <= 1000000
+        && data.points is number && data.points >= 0 && data.points <= 100000000
+        && data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 100000
+        && data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 100000
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGameLeaderboardEntry(data) {
+      return data.keys().hasAll(['id', 'gameId', 'uid', 'name', 'points', 'wins', 'updatedAtMs'])
+        && isValidLongId(data.id)
+        && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 128
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 65536))
+        && data.points is number && data.points >= 0 && data.points <= 100000000
+        && data.wins is number && data.wins >= 0 && data.wins <= 1000000
+        && (!('bestScore' in data) || (data.bestScore is number && data.bestScore >= 0))
+        && (!('bestStreak' in data) || (data.bestStreak is number && data.bestStreak >= 0))
+        && data.updatedAtMs is number && data.updatedAtMs > 0;
+    }
+
+    function isValidGameMatchHistory(data) {
+      return data.keys().hasAll(['id', 'uid', 'gameId', 'gameName', 'mode', 'outcome', 'score', 'playedAtMs'])
+        && isValidId(data.id)
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 128
+        && data.gameName is string && data.gameName.size() >= 1 && data.gameName.size() <= 120
+        && data.mode in ['solo', 'bot', 'pass_and_play', 'pass_play', 'multiplayer', 'online']
+        && data.outcome in ['win', 'loss', 'draw']
+        && data.score is number && data.score >= 0 && data.score <= 100000000
+        && (!('pointsAwarded' in data) || (data.pointsAwarded is number && data.pointsAwarded >= 0 && data.pointsAwarded <= 100000))
+        && (!('opponentName' in data) || (data.opponentName is string && data.opponentName.size() <= 80))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0))
+        && (!('matchNonce' in data) || (data.matchNonce is string && data.matchNonce.size() <= 128))
+        && data.playedAtMs is number && data.playedAtMs > 0;
+    }
+
+    function isServerModerator(serverId) {
+      let mem = get(/databases/$(database)/documents/gaming_servers/$(serverId)/members/$(request.auth.uid)).data;
+      return mem.status == 'active' && mem.role in ['owner', 'admin', 'moderator'];
+    }
+
+    function isServerActiveMember(serverId) {
+      let mem = get(/databases/$(database)/documents/gaming_servers/$(serverId)/members/$(request.auth.uid)).data;
+      return mem.status == 'active' || mem.status == 'muted';
+    }
+
+    function isCommunityModerator(communityId) {
+      let mem = get(/databases/$(database)/documents/gaming_communities/$(communityId)/members/$(request.auth.uid)).data;
+      return mem.status == 'active' && mem.role in ['owner', 'admin', 'moderator'];
+    }
+
+    function isTeamLeaderOrMod(teamId) {
+      let mem = get(/databases/$(database)/documents/gaming_teams/$(teamId)/members/$(request.auth.uid)).data;
+      return mem.status == 'active' && mem.role in ['leader', 'moderator'];
+    }
+
+    match /esports_tournaments/{tournamentId} {
+      allow get: if isSignedIn() && isValidId(tournamentId) && (
+        resource == null || resource.data.status != 'draft' || resource.data.createdByUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status != 'draft' || resource.data.createdByUid == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(tournamentId) && isValidEsportsTournament(request.resource.data) && (
+        isAdmin() || request.resource.data.createdByUid == request.auth.uid
+      );
+      allow update: if isSignedIn() && isValidId(tournamentId) && isValidEsportsTournament(request.resource.data) && (
+        isAdmin() ||
+        (resource.data.createdByUid == request.auth.uid && request.resource.data.createdByUid == resource.data.createdByUid) ||
+        (resource.data.status in ['open', 'published'] &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants', 'teams', 'updatedAtMs'])) ||
+        (resource.data.status in ['live', 'paused', 'completed'] &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disputes', 'updatedAtMs']))
+      );
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && isValidId(tournamentId);
+        allow create: if isSignedIn() && isValidId(tournamentId) && isValidId(messageId) &&
+          request.resource.data.senderUid == request.auth.uid &&
+          request.resource.data.text is string &&
+          request.resource.data.text.size() > 0 &&
+          request.resource.data.text.size() <= 1000;
+        allow delete: if isAdmin() || (isSignedIn() && resource.data.senderUid == request.auth.uid);
+      }
+    }
+
+    match /tournament_rewards/{payoutId} {
+      allow get: if isSignedIn() && isValidId(payoutId) && (
+        resource == null || resource.data.recipientUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create, update: if (isAdmin() || isSignedIn()) && isValidId(payoutId) && isValidTournamentReward(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /tournament_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (
+        resource == null || resource.data.recipientUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(txId) && (
+        isAdmin() || request.resource.data.recipientUid == request.auth.uid
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    match /gaming_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && (resource.data.suspended != true || isAdmin());
+      allow create: if isOwner(userId) && isValidId(userId) && isValidGamingProfile(request.resource.data) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.get('suspended', false) == false;
+      allow update: if isSignedIn() && isValidId(userId) && isValidGamingProfile(request.resource.data) && (
+        isAdmin() ||
+        (isOwner(userId) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.get('suspended', false) == resource.data.get('suspended', false)) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followersCount', 'followingCount', 'friendsCount', 'updatedAtMs'])
+      );
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /gaming_follows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId);
+      allow list: if isSignedIn() && (
+        resource.data.followerUid == request.auth.uid ||
+        resource.data.targetUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(followId) && isValidGamingFollow(request.resource.data);
+      allow delete: if isSignedIn() && (resource.data.followerUid == request.auth.uid || isAdmin());
+    }
+
+    match /gaming_friendships/{friendshipId} {
+      allow get: if isSignedIn() && isValidId(friendshipId) && (
+        resource == null || request.auth.uid in resource.data.memberUids || isAdmin()
+      );
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAdmin());
+      allow create: if isSignedIn() && isValidId(friendshipId) && isValidGamingFriendship(request.resource.data) &&
+        request.resource.data.requesterUid == request.auth.uid &&
+        request.auth.uid in request.resource.data.memberUids;
+      allow update: if isSignedIn() && isValidId(friendshipId) && isValidGamingFriendship(request.resource.data) && (
+        request.auth.uid in resource.data.memberUids || isAdmin()
+      );
+      allow delete: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isAdmin());
+    }
+
+    match /gaming_teams/{teamId} {
+      allow get: if isSignedIn() && isValidId(teamId);
+      allow list: if isSignedIn() && (resource.data.suspended != true || isAdmin());
+      allow create: if isSignedIn() && isValidId(teamId) && isValidGamingTeam(request.resource.data) &&
+        request.resource.data.leaderUid == request.auth.uid &&
+        request.resource.data.get('wins', 0) == 0 &&
+        request.resource.data.get('totalXp', 0) == 0 &&
+        request.resource.data.get('featured', false) == false &&
+        request.resource.data.get('suspended', false) == false;
+      allow update: if isSignedIn() && isValidId(teamId) && isValidGamingTeam(request.resource.data) && (
+        isAdmin() ||
+        (resource.data.leaderUid == request.auth.uid &&
+          request.resource.data.get('wins', 0) == resource.data.get('wins', 0) &&
+          request.resource.data.get('totalXp', 0) == resource.data.get('totalXp', 0) &&
+          request.resource.data.get('featured', false) == resource.data.get('featured', false) &&
+          request.resource.data.get('suspended', false) == resource.data.get('suspended', false)) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount', 'updatedAtMs'])
+      );
+      allow delete: if isSignedIn() && (resource.data.leaderUid == request.auth.uid || isAdmin());
+
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(teamId) && isValidId(memberUid);
+        allow list: if isSignedIn() && resource.data.teamId == teamId;
+        allow create: if isSignedIn() && isValidId(teamId) && isValidId(memberUid) &&
+          isValidGamingTeamMember(request.resource.data, teamId) && (
+            isAdmin() ||
+            memberUid == request.auth.uid ||
+            get(/databases/$(database)/documents/gaming_teams/$(teamId)).data.leaderUid == request.auth.uid ||
+            isTeamLeaderOrMod(teamId)
+          );
+        allow update: if isSignedIn() && isValidId(teamId) && isValidId(memberUid) &&
+          isValidGamingTeamMember(request.resource.data, teamId) && (
+            isAdmin() ||
+            (memberUid == request.auth.uid && request.resource.data.role == resource.data.role) ||
+            get(/databases/$(database)/documents/gaming_teams/$(teamId)).data.leaderUid == request.auth.uid ||
+            isTeamLeaderOrMod(teamId)
+          );
+        allow delete: if isSignedIn() && (
+          isAdmin() ||
+          memberUid == request.auth.uid ||
+          get(/databases/$(database)/documents/gaming_teams/$(teamId)).data.leaderUid == request.auth.uid ||
+          isTeamLeaderOrMod(teamId)
+        );
+      }
+    }
+
+    match /gaming_communities/{communityId} {
+      allow get: if isSignedIn() && isValidId(communityId);
+      allow list: if isSignedIn() && (
+        resource.data.privacy == 'public' ||
+        resource.data.ownerUid == request.auth.uid ||
+        exists(/databases/$(database)/documents/gaming_communities/$(resource.data.id)/members/$(request.auth.uid)) ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(communityId) && isValidGamingCommunity(request.resource.data) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.get('suspended', false) == false;
+      allow update: if isSignedIn() && isValidId(communityId) && isValidGamingCommunity(request.resource.data) && (
+        isAdmin() ||
+        (resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.get('suspended', false) == resource.data.get('suspended', false)) ||
+        (isCommunityModerator(communityId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['announcements', 'events', 'memberCount', 'updatedAtMs'])) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount', 'updatedAtMs'])
+      );
+      allow delete: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(communityId) && isValidId(memberUid);
+        allow list: if isSignedIn() && resource.data.communityId == communityId;
+        allow create: if isSignedIn() && isValidId(communityId) && isValidId(memberUid) &&
+          isValidGamingCommunityMember(request.resource.data, communityId) && (
+            isAdmin() ||
+            (memberUid == request.auth.uid && (
+              request.resource.data.role == 'member' ||
+              get(/databases/$(database)/documents/gaming_communities/$(communityId)).data.ownerUid == request.auth.uid
+            )) ||
+            isCommunityModerator(communityId)
+          );
+        allow update: if isSignedIn() && isValidId(communityId) && isValidId(memberUid) &&
+          isValidGamingCommunityMember(request.resource.data, communityId) && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/gaming_communities/$(communityId)).data.ownerUid == request.auth.uid ||
+            isCommunityModerator(communityId)
+          );
+        allow delete: if isSignedIn() && (
+          isAdmin() ||
+          memberUid == request.auth.uid ||
+          get(/databases/$(database)/documents/gaming_communities/$(communityId)).data.ownerUid == request.auth.uid ||
+          isCommunityModerator(communityId)
+        );
+      }
+    }
+
+    match /gaming_servers/{serverId} {
+      allow get: if isSignedIn() && isValidId(serverId);
+      allow list: if isSignedIn() && (
+        resource.data.isPublic == true ||
+        resource.data.ownerUid == request.auth.uid ||
+        exists(/databases/$(database)/documents/gaming_servers/$(resource.data.id)/members/$(request.auth.uid)) ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(serverId) && isValidGamingServer(request.resource.data) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.get('suspended', false) == false;
+      allow update: if isSignedIn() && isValidId(serverId) && isValidGamingServer(request.resource.data) && (
+        isAdmin() ||
+        (resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.get('suspended', false) == resource.data.get('suspended', false)) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount', 'updatedAtMs'])
+      );
+      allow delete: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(serverId) && isValidId(memberUid);
+        allow list: if isSignedIn() && resource.data.serverId == serverId;
+        allow create: if isSignedIn() && isValidId(serverId) && isValidId(memberUid) &&
+          isValidGamingServerMember(request.resource.data, serverId) && (
+            isAdmin() ||
+            (memberUid == request.auth.uid && (
+              request.resource.data.role == 'member' ||
+              get(/databases/$(database)/documents/gaming_servers/$(serverId)).data.ownerUid == request.auth.uid
+            )) ||
+            isServerModerator(serverId)
+          );
+        allow update: if isSignedIn() && isValidId(serverId) && isValidId(memberUid) &&
+          isValidGamingServerMember(request.resource.data, serverId) && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/gaming_servers/$(serverId)).data.ownerUid == request.auth.uid ||
+            isServerModerator(serverId) ||
+            (memberUid == request.auth.uid &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['online', 'lastSeenMs', 'username', 'avatarUrl']))
+          );
+        allow delete: if isSignedIn() && (
+          isAdmin() ||
+          memberUid == request.auth.uid ||
+          get(/databases/$(database)/documents/gaming_servers/$(serverId)).data.ownerUid == request.auth.uid ||
+          isServerModerator(serverId)
+        );
+      }
+
+      match /channels/{channelId} {
+        allow get: if isSignedIn() && isValidId(serverId) && isValidId(channelId);
+        allow list: if isSignedIn() && resource.data.serverId == serverId;
+        allow create: if isSignedIn() && isValidId(serverId) && isValidId(channelId) &&
+          isValidGamingServerChannel(request.resource.data, serverId) && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/gaming_servers/$(serverId)).data.ownerUid == request.auth.uid ||
+            isServerModerator(serverId)
+          );
+        allow update: if isSignedIn() && isValidId(serverId) && isValidId(channelId) &&
+          isValidGamingServerChannel(request.resource.data, serverId) && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/gaming_servers/$(serverId)).data.ownerUid == request.auth.uid ||
+            isServerModerator(serverId) ||
+            (isServerActiveMember(serverId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voiceParticipants']))
+          );
+        allow delete: if isSignedIn() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/gaming_servers/$(serverId)).data.ownerUid == request.auth.uid ||
+          isServerModerator(serverId)
+        );
+
+        match /messages/{messageId} {
+          allow get: if isSignedIn() && isValidId(serverId) && isValidId(channelId) && isValidId(messageId) &&
+            (isServerActiveMember(serverId) || isAdmin());
+          allow list: if isSignedIn() && resource.data.serverId == serverId &&
+            (isServerActiveMember(serverId) || isAdmin());
+          allow create: if isSignedIn() && isValidId(serverId) && isValidId(channelId) && isValidId(messageId) &&
+            isValidGamingChannelMessage(request.resource.data, serverId, channelId) &&
+            request.resource.data.senderUid == request.auth.uid &&
+            get(/databases/$(database)/documents/gaming_servers/$(serverId)/members/$(request.auth.uid)).data.status == 'active';
+          allow update: if isSignedIn() && isValidId(serverId) && isValidId(channelId) && isValidId(messageId) &&
+            isValidGamingChannelMessage(request.resource.data, serverId, channelId) && (
+              isAdmin() ||
+              isServerModerator(serverId) ||
+              (resource.data.senderUid == request.auth.uid &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'reactions'])) ||
+              (isServerActiveMember(serverId) &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']))
+            );
+          allow delete: if isSignedIn() && (
+            isAdmin() ||
+            resource.data.senderUid == request.auth.uid ||
+            isServerModerator(serverId)
+          );
+        }
+      }
+    }
+
+    match /gaming_posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId);
+      allow list: if isSignedIn() && resource.data.authorUid is string;
+      allow create: if isSignedIn() && isValidId(postId) && isValidGamingPost(request.resource.data) &&
+        request.resource.data.authorUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(postId) && isValidGamingPost(request.resource.data) && (
+        isAdmin() ||
+        resource.data.authorUid == request.auth.uid ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'likedByUids', 'reactions', 'commentsCount'])
+      );
+      allow delete: if isSignedIn() && (resource.data.authorUid == request.auth.uid || isAdmin());
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId);
+        allow list: if isSignedIn() && resource.data.postId == postId;
+        allow create: if isSignedIn() && isValidId(postId) && isValidId(commentId) &&
+          isValidGamingComment(request.resource.data, postId) &&
+          request.resource.data.authorUid == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(postId) && isValidId(commentId) &&
+          isValidGamingComment(request.resource.data, postId) &&
+          (resource.data.authorUid == request.auth.uid || isAdmin());
+        allow delete: if isSignedIn() && (resource.data.authorUid == request.auth.uid || isAdmin());
+      }
+    }
+
+    match /gaming_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        resource == null || resource.data.reportedByUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.reportedByUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(reportId) && isValidGamingReport(request.resource.data) &&
+        request.resource.data.reportedByUid == request.auth.uid &&
+        request.resource.data.status == 'open';
+      allow update, delete: if isAdmin();
+    }
+
+    match /gaming_notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        resource == null || resource.data.recipientUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(notifId) && isValidGamingNotification(request.resource.data) && (
+        isAdmin() || request.resource.data.get('actorUid', request.auth.uid) == request.auth.uid
+      );
+      allow update: if isSignedIn() && isValidId(notifId) && isValidGamingNotification(request.resource.data) && (
+        isAdmin() ||
+        (resource.data.recipientUid == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']))
+      );
+      allow delete: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+    }
+
+    match /gaming_mutes_blocks/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if false;
+      allow create, update: if isOwner(userId) && isValidId(userId) && isValidGamingBlockMute(request.resource.data);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /game_invites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        resource == null ||
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(inviteId) &&
+        isValidGameInvite(request.resource.data) &&
+        request.resource.data.inviteId == inviteId &&
+        request.resource.data.fromUid == request.auth.uid &&
+        request.resource.data.toUid != request.auth.uid &&
+        request.resource.data.status == 'pending';
+      allow update: if isSignedIn() && isValidId(inviteId) &&
+        isValidGameInvite(request.resource.data) && (
+          isAdmin() ||
+          (resource.data.toUid == request.auth.uid &&
+            request.resource.data.fromUid == resource.data.fromUid &&
+            request.resource.data.toUid == resource.data.toUid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAtMs', 'updatedAtMs']) &&
+            request.resource.data.status in ['accepted', 'declined', 'expired']) ||
+          (resource.data.fromUid == request.auth.uid &&
+            request.resource.data.fromUid == resource.data.fromUid &&
+            request.resource.data.toUid == resource.data.toUid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'roomId', 'roomCode', 'gameId', 'gameName', 'createdAtMs', 'updatedAtMs']) &&
+            request.resource.data.status in ['pending', 'cancelled', 'expired'])
+        );
+      allow delete: if isSignedIn() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    match /game_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && (
+        resource.data.status in ['waiting', 'active'] ||
+        request.auth.uid in resource.data.get('participantUids', []) ||
+        resource.data.hostUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(roomId) &&
+        isValidGameRoom(request.resource.data) &&
+        request.resource.data.roomId == roomId &&
+        request.resource.data.hostUid == request.auth.uid &&
+        request.auth.uid in request.resource.data.participantUids;
+      allow update: if isSignedIn() && isValidId(roomId) &&
+        isValidGameRoom(request.resource.data) && (
+          isAdmin() ||
+          request.auth.uid in resource.data.get('participantUids', []) ||
+          (resource.data.status == 'waiting' &&
+            resource.data.get('participantUids', []).size() < 2 &&
+            request.auth.uid in request.resource.data.participantUids &&
+            resource.data.hostUid in request.resource.data.participantUids)
+        );
+      allow delete: if isSignedIn() && (resource.data.hostUid == request.auth.uid || isAdmin());
+    }
+
+    match /game_user_stats/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.points >= 0;
+      allow create, update: if (isOwner(userId) || isAdmin()) && isValidId(userId) &&
+        isValidGameUserStats(request.resource.data) &&
+        request.resource.data.uid == userId;
+      allow delete: if isAdmin();
+    }
+
+    match /game_leaderboards/{entryId} {
+      allow get: if isSignedIn() && isValidLongId(entryId);
+      allow list: if isSignedIn() && resource.data.points >= 0;
+      allow create: if isSignedIn() && isValidLongId(entryId) &&
+        isValidGameLeaderboardEntry(request.resource.data) &&
+        request.resource.data.id == entryId &&
+        (request.resource.data.uid == request.auth.uid || isAdmin());
+      allow update: if isSignedIn() && isValidLongId(entryId) &&
+        isValidGameLeaderboardEntry(request.resource.data) &&
+        request.resource.data.id == entryId &&
+        (resource.data.uid == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    match /game_history/{historyId} {
+      allow get: if isSignedIn() && isValidId(historyId) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(historyId) &&
+        isValidGameMatchHistory(request.resource.data) &&
+        request.resource.data.id == historyId &&
+        request.resource.data.uid == request.auth.uid;
+      allow update: if isAdmin() && isValidId(historyId) &&
+        isValidGameMatchHistory(request.resource.data);
+      allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    // ===== NEXUS BANK & VIRTUAL CARD SYSTEM =====
+    function isValidNexusBankCatalog(d) {
+      return d is map &&
+        d.catalogId is string && d.catalogId.size() >= 1 && d.catalogId.size() <= 128 &&
+        d.title is string && d.title.size() >= 2 && d.title.size() <= 64 &&
+        d.category in ['silver', 'gold', 'black'] &&
+        d.priceCredits is number && d.priceCredits >= 0 &&
+        d.xpPrice is number && d.xpPrice >= 0 &&
+        d.stockTotal is number && d.stockTotal >= 0 &&
+        d.stockRemaining is number && d.stockRemaining >= 0 &&
+        d.published is bool &&
+        d.available is bool &&
+        (!('priceBdt' in d) || (d.priceBdt is number && d.priceBdt >= 0)) &&
+        (!('defaultDurationType' in d) || d.defaultDurationType in ['1_month', '3_months', '6_months', '12_months', 'days_30', 'days_90', 'days_180', 'days_365', 'custom']) &&
+        (!('defaultDurationDays' in d) || (d.defaultDurationDays is number && d.defaultDurationDays >= 1 && d.defaultDurationDays <= 3650));
+    }
+
+    function isValidNexusBankCard(d) {
+      return d is map &&
+        d.cardId is string && d.cardId.size() >= 1 && d.cardId.size() <= 128 &&
+        d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 &&
+        d.category in ['silver', 'gold', 'black'] &&
+        d.status in ['active', 'pending', 'suspended', 'revoked', 'expired'] &&
+        d.cardIdCode is string && d.cardIdCode.size() >= 4 && d.cardIdCode.size() <= 32 &&
+        d.issuedAtMs is number &&
+        d.updatedAtMs is number &&
+        (!('durationType' in d) || d.durationType in ['1_month', '3_months', '6_months', '12_months', 'days_30', 'days_90', 'days_180', 'days_365', 'custom']) &&
+        (!('durationDays' in d) || (d.durationDays is number && d.durationDays >= 1 && d.durationDays <= 3650)) &&
+        (!('expiresAtMs' in d) || d.expiresAtMs is number) &&
+        (!('renewCount' in d) || (d.renewCount is number && d.renewCount >= 0)) &&
+        (!('lockedByUser' in d) || d.lockedByUser is bool) &&
+        (!('lockedAtMs' in d) || d.lockedAtMs is number);
+    }
+
+    function isValidNexusBankCardAppearance(d) {
+      return isValidNexusBankCard(d) &&
+        d.customAccent is string && d.customAccent.size() <= 32 &&
+        d.showQrOnCard is bool &&
+        d.nicknameLabel is string && d.nicknameLabel.size() <= 40 &&
+        d.isDefault is bool;
+    }
+
+    function isValidNexusBankPurchase(d) {
+      return d is map &&
+        d.purchaseId is string && d.purchaseId.size() >= 1 && d.purchaseId.size() <= 128 &&
+        d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 &&
+        d.catalogId is string && d.catalogId.size() >= 1 && d.catalogId.size() <= 128 &&
+        d.category in ['silver', 'gold', 'black'] &&
+        d.paymentMethod in ['virtual_balance', 'xp', 'admin_assigned', 'bkash', 'nagad', 'debit_credit_card'] &&
+        d.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        d.transactionStatus in ['pending', 'completed', 'failed', 'refunded'] &&
+        d.createdAtMs is number &&
+        (!('durationDays' in d) || (d.durationDays is number && d.durationDays >= 1 && d.durationDays <= 3650)) &&
+        (!('amountBdt' in d) || (d.amountBdt is number && d.amountBdt >= 0)) &&
+        (!('senderNumber' in d) || (d.senderNumber is string && d.senderNumber.size() <= 24)) &&
+        (!('externalTrxId' in d) || (d.externalTrxId is string && d.externalTrxId.size() <= 64)) &&
+        (!('externalTrxIdNorm' in d) || (d.externalTrxIdNorm is string && d.externalTrxIdNorm.size() <= 64)) &&
+        (!('channelType' in d) || (d.channelType is string && d.channelType.size() <= 32)) &&
+        (!('paymentProofUrl' in d) || (d.paymentProofUrl is string && d.paymentProofUrl.size() <= 550000)) &&
+        (!('note' in d) || (d.note is string && d.note.size() <= 300));
+    }
+
+    function isValidNexusBankTransaction(d) {
+      return d is map &&
+        d.txId is string && d.txId.size() >= 1 && d.txId.size() <= 128 &&
+        d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 &&
+        d.type in [
+          'credit', 'debit', 'xp_reward', 'xp_conversion', 'card_purchase', 'card_upgrade',
+          'card_renewal', 'subscription_purchase', 'subscription_renewal', 'admin_adjustment',
+          'refund', 'bonus', 'p2p_send', 'p2p_receive', 'p2p_fee'
+        ] &&
+        d.amount is number &&
+        (!('xpDelta' in d) || d.xpDelta is number) &&
+        d.status in ['successful', 'pending', 'failed'] &&
+        d.createdAtMs is number;
+    }
+
+    function isValidNexusP2PTransfer(d) {
+      return d is map &&
+        d.transferId is string && d.transferId.size() >= 1 && d.transferId.size() <= 128 &&
+        d.senderUid is string && d.senderUid.size() >= 1 && d.senderUid.size() <= 128 &&
+        d.recipientUid is string && d.recipientUid.size() >= 1 && d.recipientUid.size() <= 128 &&
+        d.senderUid != d.recipientUid &&
+        d.currency in ['nxc', 'xp'] &&
+        d.amount is number && d.amount > 0 &&
+        d.fee is number && d.fee >= 0 &&
+        d.totalDeduction is number &&
+        d.totalDeduction >= d.amount + d.fee - 0.011 &&
+        d.totalDeduction <= d.amount + d.fee + 0.011 &&
+        d.mode in ['instant', 'approval'] &&
+        d.status in ['pending', 'processing', 'successful', 'rejected', 'failed', 'cancelled', 'refunded'] &&
+        d.createdAtMs is number &&
+        (!('note' in d) || (d.note is string && d.note.size() <= 200));
+    }
+
+    function p2pTxAfter(tid) {
+      return getAfter(/databases/$(database)/documents/nexus_bank_p2p_transfers/$(tid)).data;
+    }
+
+    function isAtomicP2PTransferCommit(transferId) {
+      let tx = p2pTxAfter(transferId);
+      return isValidId(transferId) &&
+        !exists(/databases/$(database)/documents/nexus_bank_p2p_transfers/$(transferId)) &&
+        existsAfter(/databases/$(database)/documents/nexus_bank_p2p_transfers/$(transferId)) &&
+        tx.senderUid == request.auth.uid &&
+        tx.mode == 'instant' &&
+        tx.status == 'successful';
+    }
+
+    match /nexus_bank_config/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /nexus_bank_catalog/{catalogId} {
+      allow get: if isSignedIn() && isValidId(catalogId) && (
+        resource == null || resource.data.published == true || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.published == true || isAdmin());
+      allow create: if isAdmin() && isValidId(catalogId) &&
+        isValidNexusBankCatalog(request.resource.data) &&
+        request.resource.data.catalogId == catalogId;
+      allow update: if isAdmin() && isValidId(catalogId) &&
+        isValidNexusBankCatalog(request.resource.data) &&
+        request.resource.data.catalogId == catalogId;
+      allow delete: if isAdmin();
+    }
+
+    match /nexus_bank_accounts/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && request.resource.data.uid == userId && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          request.resource.data.balance == 0 &&
+          request.resource.data.get('totalCredited', 0) == 0 &&
+          request.resource.data.get('totalDebited', 0) == 0 &&
+          request.resource.data.get('xpAdminBonus', 0) == 0 &&
+          request.resource.data.status == 'active'
+        ) ||
+        (
+          isSignedIn() &&
+          'lastP2pTransferId' in request.resource.data &&
+          request.resource.data.lastP2pTransferId is string &&
+          isAtomicP2PTransferCommit(request.resource.data.lastP2pTransferId) &&
+          p2pTxAfter(request.resource.data.lastP2pTransferId).recipientUid == userId &&
+          request.resource.data.status == 'active' &&
+          request.resource.data.get('xpEarnedTotal', 0) == 0 &&
+          request.resource.data.get('xpSpentTotal', 0) == 0 &&
+          request.resource.data.get('xpConvertedTotal', 0) == 0 &&
+          (
+            (
+              p2pTxAfter(request.resource.data.lastP2pTransferId).currency == 'nxc' &&
+              request.resource.data.balance >= p2pTxAfter(request.resource.data.lastP2pTransferId).amount - 0.011 &&
+              request.resource.data.balance <= p2pTxAfter(request.resource.data.lastP2pTransferId).amount + 0.011 &&
+              request.resource.data.get('xpAdminBonus', 0) == 0 &&
+              request.resource.data.get('xpAvailable', 0) == 0
+            ) ||
+            (
+              p2pTxAfter(request.resource.data.lastP2pTransferId).currency == 'xp' &&
+              request.resource.data.balance == 0 &&
+              request.resource.data.get('xpAdminBonus', 0) == p2pTxAfter(request.resource.data.lastP2pTransferId).amount &&
+              request.resource.data.get('xpAvailable', 0) == p2pTxAfter(request.resource.data.lastP2pTransferId).amount
+            )
+          )
+        )
+      );
+      allow update: if isValidId(userId) && request.resource.data.uid == userId && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          request.resource.data.balance == resource.data.balance &&
+          request.resource.data.xpAdminBonus == resource.data.xpAdminBonus &&
+          request.resource.data.status == resource.data.status &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'notificationsEnabled', 'txAlertsEnabled', 'promoAlertsEnabled', 'activeCardId', 'updatedAtMs'
+          ])
+        ) ||
+        (
+          isSignedIn() &&
+          'lastP2pTransferId' in request.resource.data &&
+          request.resource.data.lastP2pTransferId is string &&
+          isAtomicP2PTransferCommit(request.resource.data.lastP2pTransferId) &&
+          request.resource.data.status == resource.data.status &&
+          request.resource.data.activeCardId == resource.data.activeCardId &&
+          request.resource.data.xpEarnedTotal == resource.data.xpEarnedTotal &&
+          request.resource.data.xpConvertedTotal == resource.data.xpConvertedTotal &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'balance', 'totalCredited', 'totalDebited', 'xpAdminBonus',
+            'xpSpentTotal', 'xpAvailable', 'lastP2pTransferId', 'updatedAtMs'
+          ]) &&
+          (
+            (
+              userId == request.auth.uid &&
+              p2pTxAfter(request.resource.data.lastP2pTransferId).senderUid == userId &&
+              (
+                (
+                  p2pTxAfter(request.resource.data.lastP2pTransferId).currency == 'nxc' &&
+                  request.resource.data.balance >= 0 &&
+                  request.resource.data.balance >= resource.data.balance - p2pTxAfter(request.resource.data.lastP2pTransferId).totalDeduction - 0.011 &&
+                  request.resource.data.balance <= resource.data.balance - p2pTxAfter(request.resource.data.lastP2pTransferId).totalDeduction + 0.011 &&
+                  request.resource.data.xpAdminBonus == resource.data.xpAdminBonus &&
+                  request.resource.data.xpSpentTotal == resource.data.xpSpentTotal &&
+                  request.resource.data.xpAvailable == resource.data.xpAvailable
+                ) ||
+                (
+                  p2pTxAfter(request.resource.data.lastP2pTransferId).currency == 'xp' &&
+                  request.resource.data.balance == resource.data.balance &&
+                  request.resource.data.xpAdminBonus == resource.data.xpAdminBonus &&
+                  request.resource.data.xpSpentTotal == resource.data.xpSpentTotal + p2pTxAfter(request.resource.data.lastP2pTransferId).totalDeduction &&
+                  request.resource.data.xpAvailable >= 0 &&
+                  request.resource.data.xpAvailable <= resource.data.xpAvailable - p2pTxAfter(request.resource.data.lastP2pTransferId).totalDeduction
+                )
+              )
+            ) ||
+            (
+              userId == p2pTxAfter(request.resource.data.lastP2pTransferId).recipientUid &&
+              (
+                (
+                  p2pTxAfter(request.resource.data.lastP2pTransferId).currency == 'nxc' &&
+                  request.resource.data.balance >= resource.data.balance + p2pTxAfter(request.resource.data.lastP2pTransferId).amount - 0.011 &&
+                  request.resource.data.balance <= resource.data.balance + p2pTxAfter(request.resource.data.lastP2pTransferId).amount + 0.011 &&
+                  request.resource.data.xpAdminBonus == resource.data.xpAdminBonus &&
+                  request.resource.data.xpSpentTotal == resource.data.xpSpentTotal &&
+                  request.resource.data.xpAvailable == resource.data.xpAvailable
+                ) ||
+                (
+                  p2pTxAfter(request.resource.data.lastP2pTransferId).currency == 'xp' &&
+                  request.resource.data.balance == resource.data.balance &&
+                  request.resource.data.xpAdminBonus == resource.data.xpAdminBonus + p2pTxAfter(request.resource.data.lastP2pTransferId).amount &&
+                  request.resource.data.xpSpentTotal == resource.data.xpSpentTotal &&
+                  request.resource.data.xpAvailable == resource.data.xpAvailable + p2pTxAfter(request.resource.data.lastP2pTransferId).amount
+                )
+              )
+            )
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /nexus_bank_cards/{cardId} {
+      allow get: if isSignedIn() && isValidId(cardId) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isAdmin() && isValidId(cardId) &&
+        isValidNexusBankCard(request.resource.data) &&
+        request.resource.data.cardId == cardId;
+      allow update: if isAdmin() || (
+        isSignedIn() && isValidId(cardId) &&
+        resource.data.uid == request.auth.uid &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.cardId == resource.data.cardId &&
+        request.resource.data.category == resource.data.category &&
+        request.resource.data.cardNumberFormatted == resource.data.cardNumberFormatted &&
+        request.resource.data.cardIdCode == resource.data.cardIdCode &&
+        (
+          (
+            resource.data.status == 'active' &&
+            request.resource.data.status == resource.data.status &&
+            isValidNexusBankCardAppearance(request.resource.data) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'customAccent', 'showQrOnCard', 'nicknameLabel', 'isDefault', 'updatedAtMs'
+            ])
+          ) || (
+            isValidNexusBankCard(request.resource.data) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'lockedByUser', 'lockedAtMs', 'updatedAtMs'
+            ]) &&
+            request.resource.data.lockedByUser is bool &&
+            (
+              (
+                resource.data.status == 'active' &&
+                request.resource.data.status == 'suspended' &&
+                request.resource.data.lockedByUser == true
+              ) || (
+                resource.data.status == 'suspended' &&
+                resource.data.get('lockedByUser', false) == true &&
+                request.resource.data.status == 'active' &&
+                request.resource.data.lockedByUser == false
+              )
+            )
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /nexus_bank_purchases/{purchaseId} {
+      allow get: if isSignedIn() && isValidId(purchaseId) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(purchaseId) &&
+        isValidNexusBankPurchase(request.resource.data) &&
+        request.resource.data.purchaseId == purchaseId && (
+          isAdmin() || (
+            request.resource.data.uid == request.auth.uid &&
+            request.resource.data.approvalStatus == 'pending' &&
+            request.resource.data.transactionStatus == 'pending' &&
+            request.resource.data.paymentMethod in ['virtual_balance', 'xp', 'bkash', 'nagad']
+          )
+        );
+      allow update, delete: if isAdmin();
+    }
+
+    match /nexus_bank_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(txId) &&
+        isValidNexusBankTransaction(request.resource.data) &&
+        request.resource.data.txId == txId && (
+          isAdmin() || (
+            isSignedIn() &&
+            request.resource.data.type in ['p2p_send', 'p2p_receive'] &&
+            'referenceId' in request.resource.data &&
+            request.resource.data.referenceId is string &&
+            isAtomicP2PTransferCommit(request.resource.data.referenceId) &&
+            (
+              (
+                request.resource.data.type == 'p2p_send' &&
+                request.resource.data.uid == request.auth.uid
+              ) ||
+              (
+                request.resource.data.type == 'p2p_receive' &&
+                request.resource.data.uid == p2pTxAfter(request.resource.data.referenceId).recipientUid
+              )
+            )
+          )
+        );
+      allow update, delete: if isAdmin();
+    }
+
+    match /nexus_bank_notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(notifId) && (
+        isAdmin() || (
+          isSignedIn() &&
+          'referenceId' in request.resource.data &&
+          request.resource.data.referenceId is string &&
+          isAtomicP2PTransferCommit(request.resource.data.referenceId) &&
+          (
+            request.resource.data.uid == request.auth.uid ||
+            request.resource.data.uid == p2pTxAfter(request.resource.data.referenceId).recipientUid
+          )
+        )
+      );
+      allow update: if isAdmin() || (
+        isSignedIn() && isValidId(notifId) &&
+        resource.data.uid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAtMs'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /nexus_bank_p2p_transfers/{transferId} {
+      allow get: if isSignedIn() && isValidId(transferId) && (
+        resource == null || resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid || isAdmin()
+      );
+      allow create: if isValidId(transferId) &&
+        isValidNexusP2PTransfer(request.resource.data) &&
+        request.resource.data.transferId == transferId && (
+          isAdmin() || (
+            isSignedIn() &&
+            request.resource.data.senderUid == request.auth.uid && (
+              (request.resource.data.mode == 'approval' && request.resource.data.status == 'pending') ||
+              (
+                request.resource.data.mode == 'instant' &&
+                request.resource.data.status == 'successful' &&
+                getAfter(/databases/$(database)/documents/nexus_bank_accounts/$(request.resource.data.senderUid)).data.lastP2pTransferId == transferId &&
+                getAfter(/databases/$(database)/documents/nexus_bank_accounts/$(request.resource.data.recipientUid)).data.lastP2pTransferId == transferId
+              )
+            )
+          )
+        );
+      allow update, delete: if isAdmin();
+    }
+
+    // ===== NEXUS AI DOCTOR & CENTRALIZED ERROR MONITORING =====
+    function isValidAppDoctorReport(d) {
+      return d is map &&
+        d.reportId is string && d.reportId.size() >= 1 && d.reportId.size() <= 128 &&
+        d.createdAtMs is number &&
+        d.overallStatus in ['healthy', 'warning', 'critical'] &&
+        d.summary is string && d.summary.size() <= 600 &&
+        d.triggeredByUid is string && d.triggeredByUid.size() >= 1 && d.triggeredByUid.size() <= 128 &&
+        d.modules is list && d.modules.size() <= 40 &&
+        (!('environment' in d) || (d.environment is string && d.environment.size() <= 64));
+    }
+
+    function isValidAppDoctorAlert(d) {
+      return d is map &&
+        d.alertId is string && d.alertId.size() >= 1 && d.alertId.size() <= 128 &&
+        d.reporterUid is string && d.reporterUid.size() >= 1 && d.reporterUid.size() <= 128 &&
+        d.source in ['frontend', 'api', 'firebase', 'push', 'bank', 'billing', 'ai', 'apk'] &&
+        d.severity in ['low', 'medium', 'high', 'critical'] &&
+        d.moduleName is string && d.moduleName.size() >= 1 && d.moduleName.size() <= 80 &&
+        d.message is string && d.message.size() >= 1 && d.message.size() <= 600 &&
+        d.status in ['open', 'acknowledged', 'resolved'] &&
+        d.createdAtMs is number &&
+        (!('errorCode' in d) || (d.errorCode is string && d.errorCode.size() <= 80)) &&
+        (!('routeOrContext' in d) || (d.routeOrContext is string && d.routeOrContext.size() <= 180));
+    }
+
+    match /app_doctor_reports/{reportId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(reportId) &&
+        isValidAppDoctorReport(request.resource.data) &&
+        request.resource.data.reportId == reportId;
+      allow delete: if isAdmin();
+    }
+
+    match /app_doctor_alerts/{alertId} {
+      allow get: if isSignedIn() && isValidId(alertId) && (
+        resource == null || resource.data.reporterUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(alertId) &&
+        isValidAppDoctorAlert(request.resource.data) &&
+        request.resource.data.alertId == alertId &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.status == 'open';
+      allow update: if isAdmin() && isValidId(alertId) &&
+        isValidAppDoctorAlert(request.resource.data) &&
+        request.resource.data.alertId == alertId;
+      allow delete: if isAdmin();
+    }
+
+    // ===== WEBAUTHN FIDO2 PASSWORDLESS INDEX =====
+    function isValidWebAuthnCredentialIndex(d) {
+      return d is map &&
+        d.credHash is string && d.credHash.size() >= 8 && d.credHash.size() <= 128 &&
+        d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 &&
+        d.credentialIdB64 is string && d.credentialIdB64.size() >= 8 && d.credentialIdB64.size() <= 1024 &&
+        d.publicKeyB64 is string && d.publicKeyB64.size() >= 16 && d.publicKeyB64.size() <= 2048 &&
+        d.rpId is string && d.rpId.size() <= 128 &&
+        d.signCount is number && d.signCount >= 0 &&
+        d.active is bool &&
+        d.createdAtMs is number &&
+        !('privateKey' in d) &&
+        !('privateKeyB64' in d);
+    }
+
+    match /webauthn_credential_index/{credHash} {
+      allow get: if isSignedIn() && isValidId(credHash) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create, update: if isSignedIn() && isValidId(credHash) &&
+        isValidWebAuthnCredentialIndex(request.resource.data) &&
+        request.resource.data.credHash == credHash &&
+        (request.resource.data.uid == request.auth.uid || isAdmin());
+      allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    // ===== NEXUS PREMIUM CHECKOUT =====
+    function isValidNexusCheckoutConfig(d) {
+      return d is map &&
+        d.configId is string && d.configId.size() >= 1 && d.configId.size() <= 64 &&
+        d.defaultCurrency in ['USD', 'BDT', 'EUR', 'GBP'] &&
+        d.usdToBdtRate is number && d.usdToBdtRate >= 1 &&
+        d.providers is map &&
+        d.updatedAtMs is number &&
+        !('secretKey' in d) &&
+        !('appSecret' in d) &&
+        !('webhookSecret' in d) &&
+        !('clientSecret' in d) &&
+        !('storePasswd' in d);
+    }
+
+    function isValidNexusCheckoutTransaction(d) {
+      return d is map &&
+        d.txId is string && d.txId.size() >= 1 && d.txId.size() <= 128 &&
+        d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 &&
+        d.purpose in ['subscription', 'bank_card', 'bank_card_renewal'] &&
+        d.providerId in [
+          'stripe', 'visa', 'mastercard', 'amex', 'paypal', 'bank_transfer',
+          'bkash', 'bkash_personal', 'bkash_agent', 'bkash_merchant',
+          'nagad', 'nagad_personal', 'nagad_agent', 'nagad_merchant',
+          'rocket', 'virtual_balance', 'xp'
+        ] &&
+        d.currency is string && d.currency.size() >= 2 && d.currency.size() <= 12 &&
+        d.totalAmount is number && d.totalAmount >= 0 &&
+        d.status in ['pending', 'verified', 'failed', 'rejected', 'refunded', 'cancelled'] &&
+        d.approvalStatus in ['pending', 'approved', 'rejected', 'not_required'] &&
+        d.createdAtMs is number &&
+        (!('externalTrxId' in d) || (d.externalTrxId is string && d.externalTrxId.size() <= 128)) &&
+        (!('senderNumber' in d) || (d.senderNumber is string && d.senderNumber.size() <= 32));
+    }
+
+    match /nexus_checkout_config/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(configId) &&
+        isValidNexusCheckoutConfig(request.resource.data) &&
+        request.resource.data.configId == configId;
+      allow delete: if isAdmin();
+    }
+
+    match /nexus_checkout_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (
+        resource == null || resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(txId) &&
+        isValidNexusCheckoutTransaction(request.resource.data) &&
+        request.resource.data.txId == txId && (
+          isAdmin() || (
+            request.resource.data.uid == request.auth.uid &&
+            request.resource.data.status == 'pending' &&
+            request.resource.data.approvalStatus == 'pending'
+          )
+        );
+      allow update, delete: if isAdmin();
+    }
+
+    // ===== LEGAL & SECURITY CENTER =====
+    function isValidLegalIpLog(d) {
+      return d is map &&
+        d.logId is string && d.logId.size() >= 1 && d.logId.size() <= 128 &&
+        d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 &&
+        d.ipAddress is string && d.ipAddress.size() >= 3 && d.ipAddress.size() <= 64 &&
+        d.loggedAtUtc is string && d.loggedAtUtc.size() >= 10 && d.loggedAtUtc.size() <= 64 &&
+        d.loggedAtMs is number &&
+        d.sessionId is string && d.sessionId.size() >= 1 && d.sessionId.size() <= 128 &&
+        d.activityType in ['sign_in', 'session_resume', 'passkey_login', 'password_login', 'google_login', 'otp_login', 'apk_launch', 'token_refresh'] &&
+        d.recordHash is string && d.recordHash.size() >= 16 && d.recordHash.size() <= 128;
+    }
+
+    function isValidLegalDeletedRecord(d) {
+      return d is map &&
+        d.recordId is string && d.recordId.size() >= 1 && d.recordId.size() <= 128 &&
+        d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128 &&
+        d.deletedAtUtc is string && d.deletedAtUtc.size() >= 10 && d.deletedAtUtc.size() <= 64 &&
+        d.deletedAtMs is number &&
+        d.retentionUntilMs is number &&
+        d.snapshotHash is string && d.snapshotHash.size() >= 16 && d.snapshotHash.size() <= 128;
+    }
+
+    function isValidLegalRequest(d) {
+      return d is map &&
+        d.requestId is string && d.requestId.size() >= 1 && d.requestId.size() <= 128 &&
+        d.caseReference is string && d.caseReference.size() >= 2 && d.caseReference.size() <= 128 &&
+        d.agencyName is string && d.agencyName.size() >= 2 && d.agencyName.size() <= 160 &&
+        d.legalBasis in ['court_order', 'search_warrant', 'subpoena', 'emergency_disclosure', 'statutory_notice', 'preservation_request'] &&
+        d.requestedAtUtc is string && d.requestedAtUtc.size() <= 64 &&
+        d.status in ['received', 'under_review', 'approved', 'disclosed', 'rejected', 'preserved'] &&
+        d.createdAtMs is number;
+    }
+
+    function isValidLegalAccessAudit(d) {
+      return d is map &&
+        d.auditId is string && d.auditId.size() >= 1 && d.auditId.size() <= 128 &&
+        d.adminUid is string && d.adminUid.size() >= 1 && d.adminUid.size() <= 128 &&
+        d.action is string && d.action.size() >= 2 && d.action.size() <= 80 &&
+        d.timestampUtc is string && d.timestampUtc.size() <= 64 &&
+        d.timestampMs is number;
+    }
+
+    match /legal_ip_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) &&
+        isValidLegalIpLog(request.resource.data) &&
+        request.resource.data.logId == logId && (
+          isAdmin() || (isSignedIn() && request.resource.data.uid == request.auth.uid)
+        );
+      allow update, delete: if false;
+    }
+
+    match /legal_deleted_records/{recordId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(recordId) &&
+        isValidLegalDeletedRecord(request.resource.data) &&
+        request.resource.data.recordId == recordId && (
+          isAdmin() || (isSignedIn() && request.resource.data.uid == request.auth.uid)
+        );
+      allow update, delete: if isAdmin();
+    }
+
+    match /legal_requests/{requestId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(requestId) &&
+        isValidLegalRequest(request.resource.data) &&
+        request.resource.data.requestId == requestId;
+      allow delete: if isAdmin();
+    }
+
+    match /legal_access_audit/{auditId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(auditId) &&
+        isValidLegalAccessAudit(request.resource.data) &&
+        request.resource.data.auditId == auditId;
+      allow update, delete: if false;
+    }
+
+    // ===== GLOBAL PUSH NOTIFICATION SYSTEM PRO =====
+    function isValidGlobalInboxNotification(d, targetUid) {
+      return d is map &&
+        d.id is string && isValidId(d.id) &&
+        d.uid is string && d.uid == targetUid &&
+        d.category in ['payments', 'subscriptions', 'security', 'bank_card', 'messages', 'admin', 'games_rewards', 'account'] &&
+        d.eventType is string && d.eventType.size() >= 1 && d.eventType.size() <= 80 &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 140 &&
+        d.message is string && d.message.size() >= 1 && d.message.size() <= 1000 &&
+        d.priority in ['low', 'normal', 'high', 'urgent'] &&
+        d.read is bool &&
+        d.createdAtMs is number && d.createdAtMs > 0 &&
+        (!('details' in d) || (d.details is string && d.details.size() <= 2000)) &&
+        (!('dedupeKey' in d) || (d.dedupeKey is string && d.dedupeKey.size() <= 160)) &&
+        (!('actorUid' in d) || (d.actorUid is string && d.actorUid.size() <= 128)) &&
+        (!('readAtMs' in d) || d.readAtMs is number) &&
+        (!('expiresAtMs' in d) || d.expiresAtMs is number) &&
+        (!('pushDeliveredCount' in d) || (d.pushDeliveredCount is number && d.pushDeliveredCount >= 0)) &&
+        (!('destination' in d) || d.destination is map) &&
+        (!('metadata' in d) || d.metadata is map);
+    }
+
+    function isValidNotificationDeliveryLog(d) {
+      return d is map &&
+        d.logId is string && isValidId(d.logId) &&
+        d.category in ['payments', 'subscriptions', 'security', 'bank_card', 'messages', 'admin', 'games_rewards', 'account'] &&
+        d.eventType is string && d.eventType.size() >= 1 && d.eventType.size() <= 80 &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 140 &&
+        d.priority in ['low', 'normal', 'high', 'urgent'] &&
+        d.targetMode in ['all', 'selected', 'single'] &&
+        d.targetedUsers is number && d.targetedUsers >= 0 &&
+        d.deliveredDevices is number && d.deliveredDevices >= 0 &&
+        d.status in ['delivered', 'partial', 'in_app_only', 'failed', 'skipped_disabled'] &&
+        d.createdAtMs is number && d.createdAtMs > 0;
+    }
+
+    match /user_inbox_notifications/{userId}/items/{notifId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (isOwner(userId) || isAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(userId) && isValidId(notifId) &&
+        isValidGlobalInboxNotification(request.resource.data, userId) &&
+        request.resource.data.id == notifId && (
+          isOwner(userId) ||
+          isAdmin() ||
+          (
+            request.resource.data.get('actorUid', '') == request.auth.uid &&
+            request.resource.data.category in ['messages', 'games_rewards']
+          )
+        );
+      allow update: if isSignedIn() && isValidId(userId) && isValidId(notifId) &&
+        isValidGlobalInboxNotification(request.resource.data, userId) &&
+        request.resource.data.id == notifId && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            request.resource.data.uid == resource.data.uid &&
+            request.resource.data.category == resource.data.category &&
+            request.resource.data.eventType == resource.data.eventType &&
+            request.resource.data.createdAtMs == resource.data.createdAtMs &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAtMs'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /notification_delivery_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) &&
+        isValidNotificationDeliveryLog(request.resource.data) &&
+        request.resource.data.logId == logId;
+      allow update, delete: if isAdmin();
+    }
+
+    // ===== NEXUS AI FRIEND — STRICT OWNER-ONLY MOOD & RE-ENGAGEMENT PRIVACY RULES =====
+    function isValidUserAiFriendship(d, userId) {
+      return d is map &&
+        d.uid is string && d.uid == userId &&
+        d.aiFriendshipEnabled is bool &&
+        d.moodPersonalizationEnabled is bool &&
+        d.chatContextConsent is bool &&
+        (!('authorizedChatIds' in d) || (d.authorizedChatIds is list && d.authorizedChatIds.size() <= 25)) &&
+        (!('inactivityDays' in d) || (d.inactivityDays is number && d.inactivityDays >= 1 && d.inactivityDays <= 60)) &&
+        (!('frequency' in d) || d.frequency in ['daily_if_inactive', 'every_2_days', 'every_3_days', 'once_per_inactivity']) &&
+        (!('preferredLanguage' in d) || d.preferredLanguage in ['auto', 'bn', 'en']) &&
+        (!('quietStartHour' in d) || (d.quietStartHour is number && d.quietStartHour >= 0 && d.quietStartHour <= 23)) &&
+        (!('quietEndHour' in d) || (d.quietEndHour is number && d.quietEndHour >= 0 && d.quietEndHour <= 23)) &&
+        (!('lastOpenDateKey' in d) || (d.lastOpenDateKey is string && d.lastOpenDateKey.size() <= 16));
+    }
+
+    function isValidUserAiMoodProfile(d, userId) {
+      return d is map &&
+        d.uid is string && d.uid == userId &&
+        d.mood in ['Happy', 'Sad', 'Lonely', 'Stressed', 'Excited', 'Normal', 'Unknown'] &&
+        d.confidence in ['low', 'medium', 'high'] &&
+        d.signalSummary is string && d.signalSummary.size() <= 240 &&
+        d.languageHint in ['bn', 'en', 'mixed'] &&
+        d.analyzedAtMs is number && d.analyzedAtMs > 0 &&
+        d.expiresAtMs is number && d.expiresAtMs > 0;
+    }
+
+    function isValidAiFriendshipMetrics(d) {
+      return d is map &&
+        d.sentTotal is number && d.sentTotal >= 0 &&
+        d.deliveredTotal is number && d.deliveredTotal >= 0 &&
+        d.updatedAtMs is number && d.updatedAtMs >= 0;
+    }
+
+    function isValidAiFriendshipDiagnostic(d) {
+      return d is map &&
+        d.id is string && isValidId(d.id) &&
+        d.level in ['info', 'warn', 'error'] &&
+        d.code is string && d.code.size() >= 1 && d.code.size() <= 64 &&
+        d.message is string && d.message.size() <= 240 &&
+        d.createdAtMs is number && d.createdAtMs > 0;
+    }
+
+    // Strictly owner-only: Admin NEVER gets read or list access to individual AI Friendship or mood preferences
+    match /user_ai_friendship/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create, update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserAiFriendship(request.resource.data, userId);
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // Strictly owner-only: Admin NEVER gets read or list access to individual mood profiles
+    match /user_ai_mood_profiles/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create, update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserAiMoodProfile(request.resource.data, userId);
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    match /ai_friendship_metrics/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(docId) &&
+        isValidAiFriendshipMetrics(request.resource.data);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /ai_friendship_diagnostics/{diagId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(diagId) &&
+        isValidAiFriendshipDiagnostic(request.resource.data) &&
+        request.resource.data.id == diagId;
+      allow delete: if isAdmin() && isValidId(diagId);
+    }
+
+    // ===== 3-LEVEL ADMIN AUTHORITY HIERARCHY & IMMUTABLE AUDIT LOGS =====
+    function isValidAdminHierarchyAccount(d, targetUid) {
+      return d is map &&
+        d.uid is string && d.uid == targetUid &&
+        d.email is string && d.email.size() >= 3 && d.email.size() <= 160 &&
+        d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80 &&
+        d.level in ['main_super_admin', 'vice_super_admin', 'admin'] &&
+        d.subRole in ['general', 'moderator', 'support', 'analyst', 'operator'] &&
+        d.active is bool &&
+        d.protectedOwner is bool &&
+        d.permissions is map &&
+        d.appointedByUid is string && d.appointedByUid.size() <= 128 &&
+        d.appointedByEmail is string && d.appointedByEmail.size() <= 160 &&
+        d.createdAtMs is number && d.createdAtMs > 0 &&
+        d.updatedAtMs is number && d.updatedAtMs > 0 &&
+        d.claimsSynced is bool;
+    }
+
+    function isValidAdminHierarchyAuditLog(d, logId) {
+      return d is map &&
+        d.id is string && d.id == logId &&
+        d.timestampMs is number && d.timestampMs > 0 &&
+        d.action in [
+          'appoint_vice_super_admin',
+          'appoint_admin',
+          'promote_admin',
+          'demote_admin',
+          'update_permissions',
+          'assign_firebase_projects',
+          'revoke_admin',
+          'blocked_escalation_attempt',
+          'firebase_project_changed'
+        ] &&
+        d.category in ['role_history', 'security_log'] &&
+        d.actorUid is string && d.actorUid.size() <= 128 &&
+        d.actorEmail is string && d.actorEmail.size() <= 160 &&
+        d.actorLevel in ['main_super_admin', 'vice_super_admin', 'admin', 'system', 'unauthorized'] &&
+        d.targetUid is string && d.targetUid.size() <= 160 &&
+        d.targetEmail is string && d.targetEmail.size() <= 160 &&
+        (!('previousLevel' in d) || (d.previousLevel is string && d.previousLevel.size() <= 40)) &&
+        (!('newLevel' in d) || (d.newLevel is string && d.newLevel.size() <= 40)) &&
+        d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 500 &&
+        d.prevHash is string && d.prevHash.size() >= 8 && d.prevHash.size() <= 128 &&
+        d.entryHash is string && d.entryHash.size() >= 16 && d.entryHash.size() <= 128;
+    }
+
+    match /admin_hierarchy_accounts/{targetUid} {
+      allow get: if isSignedIn() && (isOwner(targetUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(targetUid) &&
+        isValidAdminHierarchyAccount(request.resource.data, targetUid) &&
+        !(resource != null && resource.data.protectedOwner == true && !isPrimaryEmail()) &&
+        !(request.resource.data.email.lower() == 'ankoncosta65@gmail.com' && !isPrimaryEmail()) &&
+        (
+          isPrimaryEmail() ||
+          (
+            isViceSuperAdminActive() &&
+            request.resource.data.level == 'admin' &&
+            request.resource.data.protectedOwner == false &&
+            (resource == null || resource.data.level == 'admin')
+          )
+        );
+      allow delete: if isPrimaryEmail() &&
+        isValidId(targetUid) &&
+        resource.data.protectedOwner != true &&
+        resource.data.email.lower() != 'ankoncosta65@gmail.com';
+    }
+
+    match /admin_hierarchy_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) &&
+        isValidAdminHierarchyAuditLog(request.resource.data, logId);
+      allow update, delete: if false;
+    }
+
+    // ===== NEXUS CHAT STREAK SYSTEM (MUTUAL DHAKA DAILY STREAKS & LEADERBOARD) =====
+    function isValidChatStreak(d, chatId) {
+      return d is map &&
+        d.keys().hasAll([
+          'id', 'chatId', 'participantIds', 'userAId', 'userBId',
+          'participantNames', 'participantAvatars', 'currentStreak',
+          'longestStreak', 'lastCompletedDateKey', 'lastActivityDateKey',
+          'todayCounts', 'recentDays', 'milestonesReached',
+          'brokenFromStreak', 'brokenAtDateKey', 'totalMutualDays',
+          'status', 'updatedAtMs'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'chatId', 'participantIds', 'userAId', 'userBId',
+          'participantNames', 'participantAvatars', 'currentStreak',
+          'longestStreak', 'lastCompletedDateKey', 'lastActivityDateKey',
+          'todayCounts', 'recentDays', 'milestonesReached',
+          'brokenFromStreak', 'brokenAtDateKey', 'brokenAckBy',
+          'totalMutualDays', 'status', 'updatedAtMs'
+        ]) &&
+        d.id is string && d.id == chatId &&
+        d.chatId is string && d.chatId == chatId &&
+        d.participantIds is list && d.participantIds.size() == 2 &&
+        d.userAId is string && d.userAId in d.participantIds &&
+        d.userBId is string && d.userBId in d.participantIds &&
+        d.userAId != d.userBId &&
+        d.participantNames is map &&
+        d.participantAvatars is map &&
+        d.currentStreak is number && d.currentStreak >= 0 && d.currentStreak <= 36500 &&
+        d.longestStreak is number && d.longestStreak >= 0 && d.longestStreak <= 36500 &&
+        d.lastCompletedDateKey is string && d.lastCompletedDateKey.size() <= 16 &&
+        d.lastActivityDateKey is string && d.lastActivityDateKey.size() <= 16 &&
+        d.todayCounts is map &&
+        d.recentDays is map &&
+        d.milestonesReached is list && d.milestonesReached.size() <= 20 &&
+        d.brokenFromStreak is number && d.brokenFromStreak >= 0 && d.brokenFromStreak <= 36500 &&
+        d.brokenAtDateKey is string && d.brokenAtDateKey.size() <= 16 &&
+        (!('brokenAckBy' in d) || d.brokenAckBy is map) &&
+        d.totalMutualDays is number && d.totalMutualDays >= 0 && d.totalMutualDays <= 36500 &&
+        d.status in ['active', 'at_risk', 'pending_today', 'broken'] &&
+        d.updatedAtMs is number && d.updatedAtMs > 0;
+    }
+
+    function isValidUserStreakPrefs(d, userId) {
+      return d is map &&
+        d.keys().hasAll([
+          'uid', 'floatingPosX', 'floatingPosY', 'hiddenFloating',
+          'celebratedMilestones', 'updatedAtMs'
+        ]) &&
+        d.keys().hasOnly([
+          'uid', 'floatingPosX', 'floatingPosY', 'hiddenFloating',
+          'celebratedMilestones', 'updatedAtMs'
+        ]) &&
+        d.uid is string && d.uid == userId &&
+        d.floatingPosX is number && d.floatingPosX >= 0 && d.floatingPosX <= 1 &&
+        d.floatingPosY is number && d.floatingPosY >= 0 && d.floatingPosY <= 1 &&
+        d.hiddenFloating is bool &&
+        d.celebratedMilestones is list && d.celebratedMilestones.size() <= 100 &&
+        d.updatedAtMs is number && d.updatedAtMs > 0;
+    }
+
+    function isValidStreakLeaderboardEntry(d, userId) {
+      return d is map &&
+        d.keys().hasAll([
+          'uid', 'displayName', 'username', 'avatarUrl', 'avatarColor',
+          'activeMaxStreak', 'longestStreak', 'totalStreakDays',
+          'activePairsCount', 'achievements', 'score', 'updatedAtMs'
+        ]) &&
+        d.keys().hasOnly([
+          'uid', 'displayName', 'username', 'avatarUrl', 'avatarColor',
+          'activeMaxStreak', 'longestStreak', 'totalStreakDays',
+          'activePairsCount', 'topPartnerName', 'achievements', 'score', 'updatedAtMs'
+        ]) &&
+        d.uid is string && d.uid == userId &&
+        d.displayName is string && d.displayName.size() <= 80 &&
+        d.username is string && d.username.size() <= 40 &&
+        d.avatarUrl is string && d.avatarUrl.size() <= 65536 &&
+        d.avatarColor is string && d.avatarColor.size() <= 24 &&
+        d.activeMaxStreak is number && d.activeMaxStreak >= 0 && d.activeMaxStreak <= 36500 &&
+        d.longestStreak is number && d.longestStreak >= 0 && d.longestStreak <= 36500 &&
+        d.totalStreakDays is number && d.totalStreakDays >= 0 && d.totalStreakDays <= 100000 &&
+        d.activePairsCount is number && d.activePairsCount >= 0 && d.activePairsCount <= 5000 &&
+        (!('topPartnerName' in d) || (d.topPartnerName is string && d.topPartnerName.size() <= 80)) &&
+        d.achievements is list && d.achievements.size() <= 20 &&
+        d.score is number && d.score >= 0 &&
+        d.updatedAtMs is number && d.updatedAtMs > 0;
+    }
+
+    match /chat_streaks/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) && (
+        resource == null || request.auth.uid in resource.data.participantIds || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.participantIds || isAdmin()
+      );
+      allow create: if isSignedIn() && isNotSuspended() && isValidId(chatId) &&
+        isValidChatStreak(request.resource.data, chatId) && (
+          isAdmin() || (
+            request.auth.uid in request.resource.data.participantIds &&
+            exists(/databases/$(database)/documents/chats/$(chatId)) &&
+            request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds
+          )
+        );
+      allow update: if isSignedIn() && isNotSuspended() && isValidId(chatId) &&
+        isValidChatStreak(request.resource.data, chatId) && (
+          isAdmin() || (
+            request.auth.uid in resource.data.participantIds &&
+            request.resource.data.participantIds == resource.data.participantIds &&
+            request.resource.data.userAId == resource.data.userAId &&
+            request.resource.data.userBId == resource.data.userBId &&
+            request.resource.data.chatId == resource.data.chatId &&
+            request.resource.data.currentStreak <= resource.data.currentStreak + 1
+          )
+        );
+      allow delete: if isAdmin() && isValidId(chatId);
+    }
+
+    match /user_streak_prefs/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        isValidUserStreakPrefs(request.resource.data, userId);
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserStreakPrefs(request.resource.data, userId) &&
+        request.resource.data.uid == resource.data.uid;
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    match /streak_leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.uid is string;
+      allow create: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin()) &&
+        isValidStreakLeaderboardEntry(request.resource.data, userId);
+      allow update: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin()) &&
+        isValidStreakLeaderboardEntry(request.resource.data, userId) &&
+        request.resource.data.uid == resource.data.uid;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // NEXUS LIVE PET SYSTEM ADMIN & STATS COLLECTIONS
+    // Note: Global config lives in app_config/pet_system_config (signed-in read, admin write).
+    match /pet_config_history/{versionId} {
+      allow get, list: if isAdmin();
+      allow create, delete: if isAdmin() && isValidId(versionId);
+      allow update: if false;
+    }
+
+    match /pet_user_stats/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.tapsCount is number && request.resource.data.tapsCount >= 0 && request.resource.data.tapsCount <= 1000000 &&
+          request.resource.data.dragsCount is number && request.resource.data.dragsCount >= 0 && request.resource.data.dragsCount <= 1000000 &&
+          request.resource.data.totalInteractions is number && request.resource.data.totalInteractions >= 0 && request.resource.data.totalInteractions <= 5000000
+        )
+      );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // IMMUTABLE PET XP TRANSACTION LEDGER (SERVER/ADMIN WRITES ONLY)
+    match /pet_xp_transactions/{txId} {
+      allow get: if isSignedIn() && isValidLongId(txId) && (
+        isAdmin() || (resource != null && resource.data.uid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.uid == request.auth.uid
+      );
+      allow create: if isAdmin() && isValidLongId(txId);
+      allow update: if false;
+      allow delete: if isAdmin() && isValidLongId(txId);
+    }
+
+    // ============================================================
+    // SCREEN TIME LIMIT & AUTOMATIC LOGOUT COLLECTIONS
+    // Global config lives at app_config/screen_time_config (signed-in read, admin write).
+    // ============================================================
+    match /user_screen_time_prefs/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.enabled is bool &&
+          request.resource.data.dailyLimitMinutes is number &&
+          request.resource.data.dailyLimitMinutes >= 5 &&
+          request.resource.data.dailyLimitMinutes <= 1440 &&
+          request.resource.data.customDuration is bool
+        )
+      );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /screen_time_usage/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.dateKey is string &&
+          request.resource.data.dateKey.size() <= 16 &&
+          request.resource.data.usedSeconds is number &&
+          request.resource.data.usedSeconds >= 0 &&
+          request.resource.data.usedSeconds <= 86400
+        )
+      );
+      allow update: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.usedSeconds is number &&
+          request.resource.data.usedSeconds >= 0 &&
+          request.resource.data.usedSeconds <= 86400 &&
+          // Prevent users from resetting/decreasing same-day usage
+          (request.resource.data.dateKey != resource.data.dateKey ||
+            request.resource.data.usedSeconds >= resource.data.usedSeconds)
+        )
+      );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ============================================================
+    // SLEEP MODE & WAKE-UP SCHEDULER COLLECTIONS
+    // Global config lives at app_config/sleep_mode_config (signed-in read, admin write).
+    // ============================================================
+    match /user_sleep_prefs/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.enabled is bool &&
+          request.resource.data.bedtime is string &&
+          request.resource.data.bedtime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+          request.resource.data.wakeTime is string &&
+          request.resource.data.wakeTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+          request.resource.data.repeatDaily is bool &&
+          request.resource.data.daysOfWeek is list &&
+          request.resource.data.daysOfWeek.size() <= 7
+        )
+      );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /sleep_mode_states/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.isSleeping is bool
+        )
+      );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /pet_coin_wallets/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.balance is number &&
+          request.resource.data.balance >= 0 &&
+          request.resource.data.balance <= 10000000
+        )
+      );
+      allow delete: if isAdmin();
+    }
+    match /pet_coin_transactions/{txId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && (
+        isAdmin() || (
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.delta is number
+        )
+      );
+      allow update, delete: if isAdmin();
+    }
+    match /pet_universe_profiles/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && (
+        isAdmin() || (
+          isOwner(userId) &&
+          request.resource.data.uid == request.auth.uid
+        )
+      );
+      allow delete: if isAdmin();
+    }
+    match /pet_house_layouts/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /nexus_music_tracks/{id} {
+      allow read: if isSignedIn() && (resource.data.status == 'published' || resource.data.uploadedByUid == request.auth.uid || isAdmin());
+      allow create: if isAdmin() || (isSignedIn() && request.resource.data.uploadedByUid == request.auth.uid && request.resource.data.status == 'pending_approval' && request.resource.data.ownershipVerified == false && request.resource.data.copyrightOwner is string);
+      allow update: if isAdmin() || (isSignedIn() && ((resource.data.uploadedByUid == request.auth.uid && resource.data.status == 'pending_approval' && request.resource.data.status == 'pending_approval') || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['playCount', 'favoriteCount'])));
+      allow delete: if isAdmin() || (resource.data.uploadedByUid == request.auth.uid && resource.data.status != 'published');
+    }
+    match /nexus_music_artists/{id} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() || (isSignedIn() && request.resource.data.ownerUid == request.auth.uid);
+      allow update: if isAdmin() || (isSignedIn() && (resource.data.ownerUid == request.auth.uid || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followerCount'])));
+      allow delete: if isAdmin();
+    }
+    match /nexus_music_albums/{id} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() || (isSignedIn() && request.resource.data.createdByUid == request.auth.uid && request.resource.data.status == 'pending_approval');
+      allow update, delete: if isAdmin() || (resource.data.createdByUid == request.auth.uid && resource.data.status != 'published');
+    }
+    match /nexus_music_playlists/{id} {
+      allow read: if isSignedIn() && (resource.data.isPublic == true || resource.data.ownerUid == request.auth.uid || (resource.data.collaboratorUids is list && request.auth.uid in resource.data.collaboratorUids) || isAdmin());
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin() || resource.data.ownerUid == request.auth.uid || (resource.data.isCollaborative == true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tracks', 'trackIds', 'updatedAtMs']));
+      allow delete: if isAdmin() || resource.data.ownerUid == request.auth.uid;
+    }
+    match /nexus_music_library/{uid} { allow read, delete: if isOwner(uid) || isAdmin(); allow create, update: if isOwner(uid); }
+    match /nexus_music_reports/{id} { allow create: if isSignedIn() && request.resource.data.reporterUid == request.auth.uid; allow read, update, delete: if isAdmin(); }
+    match /nexus_music_plays/{id} { allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid; allow read, delete: if isAdmin(); }
+
+    // ─── NEXUS MARKETPLACE PRO ────────────────────────────────────────────
+    function isValidMarketplaceProduct(d) {
+      return d.keys().hasAll([
+          'id', 'sellerId', 'sellerOwnerUid', 'sellerStoreName',
+          'name', 'images', 'originalPriceBdt', 'sellingPriceBdt',
+          'categoryId', 'stockQty', 'status', 'createdAtMs', 'updatedAtMs',
+          'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'id', 'sellerId', 'sellerOwnerUid', 'sellerStoreName', 'sellerVerified', 'sellerIsOfficial',
+          'name', 'shortDescription', 'fullDescription', 'images', 'videoUrl',
+          'originalPriceBdt', 'sellingPriceBdt', 'discountPercent', 'hasValidDiscount',
+          'categoryId', 'subcategory', 'brand', 'sku', 'stockQty', 'soldCount',
+          'specifications', 'variants', 'warrantyInfo', 'deliveryInfo', 'estimatedDeliveryDays',
+          'deliveryFeeBdt', 'freeDeliveryEligible', 'codEligible', 'returnPolicyDays', 'returnPolicyText',
+          'tags', 'isFeatured', 'isTrending', 'isBestSeller', 'isFlashSale', 'isDailyDeal',
+          'isMegaSale', 'isNewArrival', 'ratingAvg', 'reviewCount', 'status',
+          'adminNote', 'suspiciousPriceFlag', 'suspiciousPriceReason', 'priceHistory',
+          'buyMoreTiers', 'isGiftEligible', 'contactOverride', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        d.id is string && d.id.size() > 0 && d.id.size() <= 128 &&
+        d.sellerId is string && d.sellerId.size() > 0 &&
+        d.sellerOwnerUid is string && d.sellerOwnerUid.size() > 0 &&
+        d.sellerStoreName is string && d.sellerStoreName.size() <= 120 &&
+        d.name is string && d.name.size() >= 3 && d.name.size() <= 160 &&
+        d.images is list && d.images.size() <= 12 &&
+        (d.images.size() == 0 || (d.images[0] is string && d.images[0].size() <= 4096)) &&
+        d.originalPriceBdt is number && d.originalPriceBdt >= 0 &&
+        d.sellingPriceBdt is number && d.sellingPriceBdt > 0 &&
+        d.categoryId is string && d.categoryId.size() > 0 &&
+        d.stockQty is number && d.stockQty >= 0 &&
+        d.status in ['active', 'out_of_stock', 'pending_approval', 'suspended', 'removed'] &&
+        d.createdAtMs is number && d.updatedAtMs is number &&
+        d.createdAt is timestamp && d.updatedAt is timestamp;
+    }
+
+    match /marketplace_products/{productId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.status in ['active', 'out_of_stock']
+        || resource.data.sellerOwnerUid == request.auth.uid
+        || isAdmin()
+      );
+      allow create: if isSignedIn()
+        && isValidId(productId)
+        && isValidMarketplaceProduct(request.resource.data)
+        && request.resource.data.id == productId
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (
+          (request.resource.data.sellerOwnerUid == request.auth.uid
+            && request.resource.data.status in ['active', 'out_of_stock', 'pending_approval']
+            && request.resource.data.get('soldCount', 0) == 0
+            && request.resource.data.get('ratingAvg', 0) == 0
+            && request.resource.data.get('reviewCount', 0) == 0
+            && request.resource.data.get('isFeatured', false) == false
+            && request.resource.data.get('isFlashSale', false) == false)
+          || isAdmin()
+        );
+      allow update: if isSignedIn()
+        && isValidId(productId)
+        && isValidMarketplaceProduct(request.resource.data)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.sellerId == resource.data.sellerId
+        && request.resource.data.sellerOwnerUid == resource.data.sellerOwnerUid
+        && request.resource.data.createdAtMs == resource.data.createdAtMs
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (
+          (resource.data.sellerOwnerUid == request.auth.uid
+            && !(resource.data.status in ['removed', 'suspended'])
+            && request.resource.data.status in ['active', 'out_of_stock', 'pending_approval', 'removed']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'shortDescription', 'fullDescription', 'images', 'videoUrl',
+              'originalPriceBdt', 'sellingPriceBdt', 'discountPercent', 'hasValidDiscount',
+              'categoryId', 'subcategory', 'brand', 'sku', 'stockQty',
+              'specifications', 'variants', 'warrantyInfo', 'deliveryInfo', 'estimatedDeliveryDays',
+              'deliveryFeeBdt', 'freeDeliveryEligible', 'codEligible', 'returnPolicyDays', 'returnPolicyText',
+              'tags', 'buyMoreTiers', 'isGiftEligible', 'contactOverride', 'status',
+              'suspiciousPriceFlag', 'suspiciousPriceReason', 'priceHistory', 'updatedAtMs', 'updatedAt'
+            ]))
+          || isAdmin()
+        );
+      allow delete: if isAdmin();
+    }
+    match /marketplace_live_sessions/{sessionId} {
+      function isLiveHost() {
+        return get(/databases/$(database)/documents/marketplace_live_sessions/$(sessionId)).data.sellerOwnerUid == request.auth.uid;
+      }
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && resource.data.status in ['live', 'ended'];
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && request.resource.data.sellerOwnerUid == request.auth.uid
+        && request.resource.data.sessionId == sessionId
+        && request.resource.data.status == 'live'
+        && request.resource.data.sellerStoreName is string
+        && request.resource.data.sellerStoreName.size() <= 120;
+      allow update: if isSignedIn()
+        && resource.data.sellerOwnerUid == request.auth.uid
+        && request.resource.data.sellerOwnerUid == resource.data.sellerOwnerUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'endedAtMs', 'featuredProductId']);
+      allow delete: if isAdmin();
+
+      match /viewers/{viewerUid} {
+        allow get: if isSignedIn() && (viewerUid == request.auth.uid || isLiveHost());
+        allow list: if isSignedIn() && isLiveHost();
+        allow create: if isSignedIn()
+          && isValidId(viewerUid)
+          && viewerUid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 80;
+        allow update: if isSignedIn() && (
+          (viewerUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'answer', 'viewerCandidates', 'name']))
+          || (isLiveHost()
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['offer', 'status', 'hostCandidates']))
+        );
+      }
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn();
+        allow list: if isSignedIn() && resource.data.text is string;
+        allow create: if isSignedIn()
+          && isValidId(messageId)
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 80
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 300;
+      }
+    }
+    // Strictly server-only OTP records for delivery & return handover/receipt verification
+    match /marketplace_delivery_otps/{otpId} {
+      allow read, write: if false;
+    }
+
+    // Seller penalty ledger is server-authoritative (read-only for owning seller and admin)
+    match /marketplace_seller_penalties/{penaltyId} {
+      allow read: if isSignedIn() && (isAdminCore() || resource.data.sellerOwnerUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /paymentIntents/{i}{allow read:if isSignedIn()&&(isAdminCore()||resource.data.buyerUid==request.auth.uid);}
+    match /paymentTransactions/{i}{allow read:if isSignedIn()&&(isAdminCore()||resource.data.buyerUid==request.auth.uid);}
+    match /walletAccounts/{u}{allow read:if isSignedIn()&&(isAdminCore()||u==request.auth.uid);}
+    match /walletLedger/{i}{allow read:if isSignedIn()&&(isAdminCore()||resource.data.userId==request.auth.uid);}
+    match /sellerSettlements/{i}{allow read:if isSignedIn()&&(isAdminCore()||resource.data.sellerOwnerUid==request.auth.uid);}
+    match /codReconciliation/{i}{allow read:if isSignedIn()&&isAdminCore();}
+    match /financialAuditLogs/{i}{allow read:if isSignedIn()&&isAdminCore();}
+    match /paymentWebhooks/{i}{allow read,write:if false;}
+  }
+}

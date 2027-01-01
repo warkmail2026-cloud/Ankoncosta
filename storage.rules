@@ -1,0 +1,390 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isVerifiedUser() {
+      return request.auth != null
+        && (request.auth.token.phone_number != null || request.auth.token.email_verified == true);
+    }
+
+    function isPrimaryStorageAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['ankoncosta65@gmail.com'];
+    }
+
+    function isAllowedImageMime() {
+      return request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif|heic|heif|avif)');
+    }
+
+    function isAllowedImageExt(fileName) {
+      return fileName.matches('(?i).*\\.(jpg|jpeg|png|webp|gif|heic|heif|avif)$');
+    }
+
+    function isAllowedVideoMime() {
+      return request.resource.contentType.matches('video/(mp4|webm|quicktime|x-matroska|ogg|3gpp|3gpp2|x-msvideo|mpeg)');
+    }
+
+    function isAllowedVideoExt(fileName) {
+      return fileName.matches('(?i).*\\.(mp4|m4v|webm|mov|mkv|ogv|ogg|3gp|3g2|avi|mpeg|mpg)$');
+    }
+
+    function isAllowedAudioMime() {
+      return request.resource.contentType.matches('audio/(mpeg|mp3|mp4|m4a|x-m4a|aac|wav|x-wav|webm|ogg|flac)');
+    }
+
+    function isAllowedAudioExt(fileName) {
+      return fileName.matches('(?i).*\\.(mp3|m4a|aac|wav|webm|ogg|oga|opus|flac)$');
+    }
+
+    function isAllowedDocumentMime() {
+      return request.resource.contentType in [
+        'application/pdf',
+        'text/plain',
+        'text/csv',
+        'application/zip',
+        'application/x-zip-compressed',
+        'application/json',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      ];
+    }
+
+    function isAllowedDocumentExt(fileName) {
+      return fileName.matches('(?i).*\\.(pdf|txt|csv|zip|json|doc|docx|xls|xlsx|ppt|pptx)$');
+    }
+
+    // Chat media: photos <= 20 MB, videos <= 2000 MB, audio <= 50 MB, documents <= 300 MB
+    match /chat_media/{chatId}/{senderId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == senderId
+        && request.resource != null
+        && (
+          (isAllowedImageMime() && isAllowedImageExt(fileName) && request.resource.size <= 20 * 1024 * 1024) ||
+          (isAllowedVideoMime() && isAllowedVideoExt(fileName) && request.resource.size <= 2000 * 1024 * 1024) ||
+          (isAllowedAudioMime() && isAllowedAudioExt(fileName) && request.resource.size <= 50 * 1024 * 1024) ||
+          (isAllowedDocumentMime() && isAllowedDocumentExt(fileName) && request.resource.size <= 300 * 1024 * 1024)
+        );
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == senderId || isPrimaryStorageAdmin());
+    }
+
+    // Stories: photos <= 20 MB, videos <= 300 MB, audio <= 50 MB
+    match /stories/{userId}/{storyId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && (
+          (isAllowedImageMime() && isAllowedImageExt(fileName) && request.resource.size <= 20 * 1024 * 1024) ||
+          (isAllowedVideoMime() && isAllowedVideoExt(fileName) && request.resource.size <= 300 * 1024 * 1024) ||
+          (isAllowedAudioMime() && isAllowedAudioExt(fileName) && request.resource.size <= 50 * 1024 * 1024)
+        );
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // Group avatars: images <= 15 MB
+    match /group_avatars/{groupId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 15 * 1024 * 1024;
+      allow delete: if isVerifiedUser();
+    }
+
+    // Profile avatars: images <= 15 MB
+    match /avatars/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 15 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // Profile covers: images <= 20 MB
+    match /profile_covers/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // Normal Discover & Profile posts and highlights: photos <= 20 MB, videos <= 2000 MB
+    match /discover_media/{userId}/{itemId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && (
+          (isAllowedImageMime() && isAllowedImageExt(fileName) && request.resource.size <= 20 * 1024 * 1024) ||
+          (isAllowedVideoMime() && isAllowedVideoExt(fileName) && request.resource.size <= 2000 * 1024 * 1024)
+        );
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // Discover cover photos: images <= 20 MB
+    match /discover_covers/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // Discover Reels: videos <= 300 MB
+    match /discover_videos/{userId}/{videoId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedVideoMime()
+        && isAllowedVideoExt(fileName)
+        && request.resource.size <= 300 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // Reel thumbnails: images <= 5 MB
+    match /discover_thumbnails/{userId}/{videoId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 5 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /branding_assets/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isPrimaryStorageAdmin()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isPrimaryStorageAdmin();
+    }
+
+    match /voice_diary/{userId}/{entryId}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedAudioMime()
+        && isAllowedAudioExt(fileName)
+        && request.resource.size <= 50 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /diary_media/{userId}/{entryId}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /friendship_media/{pairId}/{senderId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == senderId
+        && request.resource != null
+        && (
+          (isAllowedImageMime() && isAllowedImageExt(fileName) && request.resource.size <= 20 * 1024 * 1024) ||
+          (isAllowedAudioMime() && isAllowedAudioExt(fileName) && request.resource.size <= 50 * 1024 * 1024)
+        );
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == senderId || isPrimaryStorageAdmin());
+    }
+
+    match /expansion_media/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /game_assets/{gameId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isPrimaryStorageAdmin()
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isPrimaryStorageAdmin();
+    }
+
+    match /tournament_banners/{tournamentId}/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /gaming_profiles/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 15 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /gaming_teams/{teamId}/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 15 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /gaming_communities/{communityId}/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 15 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /gaming_server_files/{serverId}/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && (
+          (isAllowedImageMime() && isAllowedImageExt(fileName)) ||
+          (isAllowedAudioMime() && isAllowedAudioExt(fileName)) ||
+          (isAllowedDocumentMime() && isAllowedDocumentExt(fileName))
+        )
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    match /pet_assets/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isPrimaryStorageAdmin()
+        && request.auth.uid == userId
+        && request.resource != null
+        && request.resource.size <= 15 * 1024 * 1024
+        && (
+          (isAllowedImageMime() && isAllowedImageExt(fileName)) ||
+          (request.resource.contentType == 'image/svg+xml' && fileName.matches('(?i).*\\.svg$')) ||
+          (isAllowedAudioMime() && isAllowedAudioExt(fileName)) ||
+          (request.resource.contentType == 'application/json' && fileName.matches('(?i).*\\.json$'))
+        );
+      allow delete: if isPrimaryStorageAdmin();
+    }
+
+    // NEXUS MUSIC PRO: audio uploads <= 50 MB (verified users for artist submissions, primary admin for management)
+    match /music_tracks/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedAudioMime()
+        && isAllowedAudioExt(fileName)
+        && request.resource.size <= 50 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // NEXUS MUSIC PRO: album/track/artist cover artwork <= 15 MB
+    match /music_covers/{userId}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && request.resource != null
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 15 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // NEXUS MARKETPLACE PRO: product images, store logos/covers, review/return photos
+    match /marketplace_media/{folder}/{userId}/{fileName} {
+      allow read: if folder in ['product_images', 'store_logos', 'store_covers', 'review_photos', 'campaign_banners']
+        || (request.auth != null && (request.auth.uid == userId || isPrimaryStorageAdmin()));
+      allow create, update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && folder in ['product_images', 'store_logos', 'store_covers', 'review_photos', 'return_evidence', 'campaign_banners']
+        && request.resource != null
+        && (folder != 'campaign_banners' || isPrimaryStorageAdmin())
+        && isAllowedImageMime()
+        && isAllowedImageExt(fileName)
+        && request.resource.size <= 10 * 1024 * 1024;
+      allow delete: if isVerifiedUser()
+        && (request.auth.uid == userId || isPrimaryStorageAdmin());
+    }
+
+    // NEXUS MARKETPLACE PRO: private seller verification documents (owner + primary Admin only)
+    match /marketplace_seller_docs/{userId}/{fileName} {
+      allow read: if request.auth != null && (request.auth.uid == userId || isPrimaryStorageAdmin());
+      allow create, update: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId
+        && request.resource != null
+        && (
+          (isAllowedImageMime() && isAllowedImageExt(fileName)) ||
+          (isAllowedDocumentMime() && isAllowedDocumentExt(fileName))
+        )
+        && request.resource.size <= 10 * 1024 * 1024;
+      allow delete: if isPrimaryStorageAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

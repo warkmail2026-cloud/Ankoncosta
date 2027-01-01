@@ -1,0 +1,182 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presence": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'online']) && newData.child('uid').val() === $uid && newData.child('online').isBoolean())",
+        "uid": {
+          ".validate": "newData.isString() && newData.val() === $uid"
+        },
+        "online": {
+          ".validate": "newData.isBoolean()"
+        },
+        "statusMode": {
+          ".validate": "newData.isString() && (newData.val() === 'online' || newData.val() === 'busy' || newData.val() === 'away' || newData.val() === 'invisible')"
+        },
+        "lastActiveAtMs": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "disconnectedAtMs": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "multiDevice": {
+          ".validate": "newData.isBoolean()"
+        },
+        "connections": {
+          "$deviceId": {
+            ".validate": "!newData.exists() || (newData.hasChildren(['online', 'lastActiveAtMs']) && newData.child('online').isBoolean() && newData.child('lastActiveAtMs').isNumber())",
+            "online": {
+              ".validate": "newData.isBoolean()"
+            },
+            "lastActiveAtMs": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "platform": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "chats": {
+      "$chatId": {
+        ".read": "auth != null && data.child('participants').child(auth.uid).exists()",
+        ".write": "auth != null && (!data.exists() ? newData.child('participants').child(auth.uid).exists() : data.child('participants').child(auth.uid).exists())"
+      }
+    },
+    "messages": {
+      "$chatId": {
+        ".read": "auth != null && root.child('chats').child($chatId).child('participants').child(auth.uid).exists()",
+        "$messageId": {
+          ".write": "auth != null && root.child('chats').child($chatId).child('participants').child(auth.uid).exists() && (!data.exists() ? newData.child('senderId').val() === auth.uid : data.child('senderId').val() === auth.uid)"
+        }
+      }
+    },
+    "groupChats": {
+      "$groupId": {
+        ".read": "auth != null && data.child('members').child(auth.uid).exists()",
+        ".write": "auth != null && (data.child('admins').child(auth.uid).exists() || (!data.exists() && newData.child('admins').child(auth.uid).exists()))"
+      }
+    },
+    "groupMessages": {
+      "$groupId": {
+        ".read": "auth != null && root.child('groupChats').child($groupId).child('members').child(auth.uid).exists()",
+        "$messageId": {
+          ".write": "auth != null && root.child('groupChats').child($groupId).child('members').child(auth.uid).exists() && (!data.exists() ? newData.child('senderId').val() === auth.uid : data.child('senderId').val() === auth.uid)"
+        }
+      }
+    },
+    "typing": {
+      "$chatId": {
+        ".read": "auth != null && root.child('chats').child($chatId).child('participants').child(auth.uid).exists()",
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && root.child('chats').child($chatId).child('participants').child(auth.uid).exists()"
+        }
+      }
+    },
+    "userChats": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "messageStatus": {
+      "$chatId": {
+        ".read": "auth != null && root.child('chats').child($chatId).child('participants').child(auth.uid).exists()",
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && root.child('chats').child($chatId).child('participants').child(auth.uid).exists()"
+        }
+      }
+    },
+    "webrtc_calls": {
+      "$callId": {
+        ".read": "auth != null && (data.child('callerUid').val() === auth.uid || data.child('calleeUid').val() === auth.uid || data.child('participants').child(auth.uid).exists())",
+        ".write": "auth != null && (!data.exists() ? (newData.child('callerUid').val() === auth.uid || newData.child('participants').child(auth.uid).exists()) : (data.child('callerUid').val() === auth.uid || data.child('calleeUid').val() === auth.uid || data.child('participants').child(auth.uid).exists() || newData.child('participants').child(auth.uid).exists()))"
+      }
+    },
+    "user_incoming_calls": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$callId": {
+          ".write": "auth != null && (auth.uid === $uid || (!data.exists() && newData.child('callerUid').val() === auth.uid) || data.child('callerUid').val() === auth.uid)"
+        }
+      }
+    },
+    "game_rooms": {
+      ".read": "auth != null",
+      ".indexOn": ["updatedAtMs"],
+      "$roomId": {
+        ".write": "auth != null && (!data.exists() ? (newData.hasChild('hostUid') && newData.child('hostUid').val() === auth.uid) : (data.child('hostUid').val() === auth.uid || data.child('players').child(auth.uid).exists() || newData.child('players').child(auth.uid).exists() || (auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com'))))"
+      }
+    },
+    "game_room_codes": {
+      ".read": "auth != null",
+      "$code": {
+        ".write": "auth != null && ((!data.exists() && newData.isString() && root.child('game_rooms').child(newData.val()).child('hostUid').val() === auth.uid) || (data.exists() && (root.child('game_rooms').child(data.val()).child('hostUid').val() === auth.uid || (auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com')))))"
+      }
+    },
+    "game_invites": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$inviteId": {
+          ".write": "auth != null && (auth.uid === $uid || (!data.exists() && newData.child('fromUid').val() === auth.uid) || (data.child('fromUid').val() === auth.uid && (newData.child('status').val() === 'expired' || !newData.exists())))"
+        }
+      }
+    },
+    "sent_game_invites": {
+      "$senderUid": {
+        ".read": "auth != null && auth.uid === $senderUid",
+        "$inviteId": {
+          ".write": "auth != null && (auth.uid === $senderUid || (!data.exists() && newData.child('fromUid').val() === auth.uid) || (data.child('toUid').val() === auth.uid && (newData.child('status').val() === 'accepted' || newData.child('status').val() === 'declined' || newData.child('status').val() === 'expired')))"
+        }
+      }
+    },
+    "game_user_stats": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com')",
+      ".indexOn": ["points"],
+      "$uid": {
+        ".write": "auth != null && ((auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com')) || (auth.uid === $uid && newData.child('points').isNumber() && (!data.exists() || (newData.child('points').val() <= data.child('points').val() + 40 && newData.child('wins').val() <= data.child('wins').val() + 1))))"
+      }
+    },
+    "game_history": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".indexOn": ["playedAtMs"],
+        "$histId": {
+          ".write": "auth != null && (auth.uid === $uid || (auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com')))"
+        }
+      }
+    },
+    "game_leaderboards": {
+      ".read": "auth != null",
+      "$gameId": {
+        ".write": "auth != null && auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com')",
+        ".indexOn": ["points"],
+        "$uid": {
+          ".write": "auth != null && ((auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com')) || (auth.uid === $uid && newData.child('points').isNumber() && (!data.exists() || newData.child('points').val() <= data.child('points').val() + 40)))"
+        }
+      }
+    },
+    "game_tournaments": {
+      ".read": "auth != null",
+      "$tournamentId": {
+        ".write": "auth != null && ((!data.exists() ? newData.child('createdByUid').val() === auth.uid : data.child('createdByUid').val() === auth.uid) || (auth.token.email_verified === true && (auth.token.email === 'ankoncosta65@gmail.com')))",
+        "participants": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (root.child('game_tournaments').child($tournamentId).child('status').val() === 'open')"
+          }
+        }
+      }
+    }
+  }
+}

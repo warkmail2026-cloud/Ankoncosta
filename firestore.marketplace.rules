@@ -1,0 +1,111 @@
+rules_version = '2';
+
+// Hardened Firestore Security Rules for the SECOND Firebase project: nexus-chat-2-backup
+// Deploy these rules specifically to your second Firebase project (do NOT overwrite primary firestore.rules).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function hasNoPasswordField(data) {
+      return !('password' in data) &&
+        !('plainPassword' in data) &&
+        !('passwordHash' in data) &&
+        !('confirmPassword' in data);
+    }
+
+    function isValidUserCreate(userId, data) {
+      return data.keys().hasOnly([
+          'uid',
+          'fullName',
+          'email',
+          'phoneNumber',
+          'profilePictureUrl',
+          'createdAt',
+          'createdAtIso',
+          'updatedAt',
+          'lastLoginAt',
+          'accountStatus',
+          'role',
+          'emailVerified',
+          'phoneVerified',
+          'authProvider'
+        ]) &&
+        hasNoPasswordField(data) &&
+        data.uid == userId &&
+        validStr(data.fullName, 1, 120) &&
+        validStr(data.email, 3, 160) &&
+        validStr(data.phoneNumber, 0, 32) &&
+        validStr(data.profilePictureUrl, 0, 500) &&
+        validStr(data.createdAtIso, 0, 48) &&
+        data.role == 'buyer' &&
+        data.accountStatus in ['active', 'pending_verification'] &&
+        data.emailVerified is bool &&
+        data.phoneVerified is bool &&
+        data.authProvider in ['password', 'google'];
+    }
+
+    function isValidUserSelfUpdate(data, prev) {
+      return hasNoPasswordField(data) &&
+        data.diff(prev).affectedKeys().hasOnly([
+          'fullName',
+          'phoneNumber',
+          'profilePictureUrl',
+          'updatedAt',
+          'lastLoginAt',
+          'emailVerified',
+          'phoneVerified'
+        ]) &&
+        data.uid == prev.uid &&
+        data.role == prev.role &&
+        data.createdAt == prev.createdAt &&
+        prev.accountStatus != 'suspended' &&
+        validStr(data.fullName, 1, 120) &&
+        validStr(data.phoneNumber, 0, 32) &&
+        validStr(data.profilePictureUrl, 0, 500) &&
+        data.emailVerified is bool &&
+        data.phoneVerified is bool;
+    }
+
+    match /users/{userId} {
+      // Users can read only their own profile; Admins can read all user profiles
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      // New signups create their own buyer profile document keyed by Firebase Auth UID
+      allow create: if isOwner(userId) && isValidUserCreate(userId, request.resource.data);
+
+      // Users can edit only permitted profile fields; Admins have full role-based management
+      allow update: if (isOwner(userId) && isValidUserSelfUpdate(request.resource.data, resource.data)) ||
+        (isAdmin() && hasNoPasswordField(request.resource.data));
+
+      // Only Admins can delete user profile records
+      allow delete: if isAdmin();
+    }
+
+    // Deny all other unmapped paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
